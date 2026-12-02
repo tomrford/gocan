@@ -22,6 +22,7 @@ Clone upstream sources into `.repos/` (gitignored) only when needed; prefer a sh
 - Linux CAN: https://github.com/linux-can/can-utils; J1939 `transport.c` in the kernel at `9f0346dc`
 - asammdf: https://github.com/danielhrisca/asammdf at `8.7.2` (MDF bus logging)
 - cantools, can-isotp, udsoncan: https://github.com/cantools/cantools, https://github.com/pylessard/python-can-isotp, https://github.com/pylessard/python-udsoncan
+- ODX/PDX: https://github.com/mercedes-benz/odxtools, https://github.com/eclipse-opensovd/odx-converter
 - DBC parsers: crates `dbc-rs` 0.10.0 and `can-dbc-pest` 0.8.0, https://github.com/oxibus/can-dbc, https://github.com/einride/can-go
 - NI-XNET: https://github.com/ni/nixnet-python
 - cantraceviewer: https://github.com/tomrford/cantraceviewer
