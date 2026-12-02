@@ -17,16 +17,16 @@ func (resolver *resolver) appendBitfield(node *element, fields *[]Field, offset 
 	if err != nil {
 		return err
 	}
-	datatype := resolver.datatypes[node.attr("dtref")]
-	if (datatype.name != "IDENT" && datatype.name != "TEXTTBL") || container.Conversion != nil || container.Variable != nil || container.BitSize()%8 != 0 || *offset%8 != 0 {
+	datatype := resolver.datatypes[node.Attr("dtref")]
+	if (datatype.Name != "IDENT" && datatype.Name != "TEXTTBL") || container.Conversion != nil || container.Variable != nil || container.BitSize()%8 != 0 || *offset%8 != 0 {
 		return sourceError(resolver.name, unsupportedf("STRUCT requires a fixed, byte-aligned IDENT or TEXTTBL container"))
 	}
 	if *offset+uint64(container.BitSize()) > math.MaxUint32 {
 		return sourceError(resolver.name, unsupportedf("STRUCT exceeds the supported record bit length"))
 	}
 	order := container.ByteOrder
-	if datatype.child("CVALUETYPE").attr("qty") == "field" {
-		if datatype.name != "IDENT" {
+	if datatype.Child("CVALUETYPE").Attr("qty") == "field" {
+		if datatype.Name != "IDENT" {
 			return sourceError(resolver.name, unsupportedf("STRUCT array containers require IDENT"))
 		}
 		if container.BitLength != 8 || (container.Encoding != EncodingUnsigned && container.Encoding != EncodingSigned && container.Encoding != EncodingASCII) {
@@ -46,15 +46,15 @@ func (resolver *resolver) appendBitfield(node *element, fields *[]Field, offset 
 	bitfield := &Bitfield{Datatype: container.Datatype, BitOffset: uint32(*offset), BitLength: container.BitSize(), ByteOrder: order}
 	var position uint64
 	start := len(*fields)
-	for _, child := range node.children {
-		switch child.name {
+	for _, child := range node.Children {
+		switch child.Name {
 		case "NAME", "QUAL", "DESC":
 		case "DATAOBJ":
 			field, err := resolver.resolveField(child, uint32(position))
 			if err != nil {
 				return err
 			}
-			if field.Variable != nil || field.Count != 1 || resolver.datatypes[child.attr("dtref")].child("CVALUETYPE").attr("qty") == "field" ||
+			if field.Variable != nil || field.Count != 1 || resolver.datatypes[child.Attr("dtref")].Child("CVALUETYPE").Attr("qty") == "field" ||
 				(field.Encoding != EncodingUnsigned && field.Encoding != EncodingSigned) || field.BitLength > 64 {
 				return sourceError(resolver.name, unsupportedf("STRUCT child %q requires an atomic integer up to 64 bits", field.Name))
 			}
@@ -62,15 +62,15 @@ func (resolver *resolver) appendBitfield(node *element, fields *[]Field, offset 
 			*fields = append(*fields, field)
 			position += uint64(field.BitLength)
 		case "GAPDATAOBJ":
-			gap, err := strconv.ParseUint(child.attr("bl"), 10, 32)
+			gap, err := strconv.ParseUint(child.Attr("bl"), 10, 32)
 			if err != nil {
-				return sourceError(resolver.name, invalidf("STRUCT gap has invalid bit length %q", child.attr("bl")))
+				return sourceError(resolver.name, invalidf("STRUCT gap has invalid bit length %q", child.Attr("bl")))
 			}
 			position += gap
 		case "STRUCT":
 			return sourceError(resolver.name, invalidf("nested STRUCT bitfields are prohibited"))
 		default:
-			return sourceError(resolver.name, unsupportedf("STRUCT contains unsupported %s", child.name))
+			return sourceError(resolver.name, unsupportedf("STRUCT contains unsupported %s", child.Name))
 		}
 		if position > uint64(bitfield.BitLength) {
 			return sourceError(resolver.name, invalidf("STRUCT children exceed the enclosing datatype size"))
@@ -87,35 +87,35 @@ func (resolver *resolver) appendBitfield(node *element, fields *[]Field, offset 
 func (resolver *resolver) reverseBitfieldBytes(datatype *element) (bool, error) {
 	var declaration *element
 	var candidates []*element
-	if definitions := resolver.ecuDoc.child("DEFATTS"); definitions != nil {
-		for _, scope := range definitions.childrenNamed("DATATYPEATTS") {
-			candidates = append(candidates, scope.children...)
+	if definitions := resolver.ecuDoc.Child("DEFATTS"); definitions != nil {
+		for _, scope := range definitions.ChildrenNamed("DATATYPEATTS") {
+			candidates = append(candidates, scope.Children...)
 		}
 	}
 	for _, candidate := range candidates {
-		switch candidate.childText("QUAL") {
+		switch candidate.ChildText("QUAL") {
 		case "ReverseBitfieldBytes", "ReverseBitFieldBytes":
 		default:
 			continue
 		}
-		if declaration != nil || candidate.name != "ENUMDEF" {
+		if declaration != nil || candidate.Name != "ENUMDEF" {
 			return false, invalidf("ReverseBitFieldBytes declaration is ambiguous or not an enumeration")
 		}
 		var err error
-		declaration, err = resolver.reference(candidate.attr("id"), "ENUMDEF")
+		declaration, err = resolver.reference(candidate.Attr("id"), "ENUMDEF")
 		if err != nil {
 			return false, err
 		}
 	}
 	var override *element
-	for _, attribute := range datatype.children {
-		if attribute.name != "ENUM" {
-			if declaration != nil && attribute.attr("attrref") == declaration.attr("id") {
+	for _, attribute := range datatype.Children {
+		if attribute.Name != "ENUM" {
+			if declaration != nil && attribute.Attr("attrref") == declaration.Attr("id") {
 				return false, invalidf("ReverseBitFieldBytes requires an ENUM value")
 			}
 			continue
 		}
-		target, err := resolver.reference(attribute.attr("attrref"), "ENUMDEF")
+		target, err := resolver.reference(attribute.Attr("attrref"), "ENUMDEF")
 		if err != nil {
 			return false, err
 		}
@@ -130,9 +130,9 @@ func (resolver *resolver) reverseBitfieldBytes(datatype *element) (bool, error) 
 	if declaration == nil {
 		return false, nil
 	}
-	value := declaration.attr("v")
+	value := declaration.Attr("v")
 	if override != nil {
-		value = override.attr("v")
+		value = override.Attr("v")
 	}
 	number, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {

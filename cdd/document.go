@@ -72,21 +72,21 @@ func Parse(name string, r io.Reader) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	if root.name != "CANDELA" {
-		return nil, sourceError(name, invalidf("root element is %s, want CANDELA", root.name))
+	if root.Name != "CANDELA" {
+		return nil, sourceError(name, invalidf("root element is %s, want CANDELA", root.Name))
 	}
-	ecuDoc := root.child("ECUDOC")
+	ecuDoc := root.Child("ECUDOC")
 	if ecuDoc == nil {
 		return nil, sourceError(name, invalidf("ECUDOC is missing"))
 	}
 	document := &Document{
-		Metadata: metadata(ecuDoc), Version: root.attr("dtdvers"),
-		resolver: newResolver(name, ecuDoc), ecus: ecuDoc.childrenNamed("ECU"),
+		Metadata: metadata(ecuDoc), Version: root.Attr("dtdvers"),
+		resolver: newResolver(name, ecuDoc), ecus: ecuDoc.ChildrenNamed("ECU"),
 	}
 	for index, node := range document.ecus {
 		ecu := ECU{Metadata: metadata(node), Index: index + 1}
-		for index, variant := range node.childrenNamed("VAR") {
-			ecu.Variants = append(ecu.Variants, Variant{Metadata: metadata(variant), Index: index + 1, Base: variant.attr("base")})
+		for index, variant := range node.ChildrenNamed("VAR") {
+			ecu.Variants = append(ecu.Variants, Variant{Metadata: metadata(variant), Index: index + 1, Base: variant.Attr("base")})
 		}
 		document.ECUs = append(document.ECUs, ecu)
 	}
@@ -116,7 +116,7 @@ func (document *Document) Select(selection Selection) (*Database, error) {
 	if err != nil {
 		return nil, sourceError(document.resolver.name, err)
 	}
-	variants := document.ecus[ecuIndex].childrenNamed("VAR")
+	variants := document.ecus[ecuIndex].ChildrenNamed("VAR")
 	variantIndex, err := selectIndex("variant", selection.Variant, len(variants))
 	if err != nil {
 		return nil, sourceError(document.resolver.name, fmt.Errorf("ECU %d: %w", ecuIndex+1, err))
