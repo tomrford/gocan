@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -300,79 +299,96 @@ func TestReaderErrorsLimitsAndAdvancedBlocks(t *testing.T) {
 	})
 }
 
-func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	align := func() {
-		for buf.Len()%8 != 0 {
-			buf.WriteByte(0)
-		}
-	}
-	writeBlock := func(id string, links []uint64, data []byte) uint64 {
-		align()
-		addr := uint64(buf.Len())
-		hdr := make([]byte, 24+len(links)*8)
-		copy(hdr, id)
-		binary.LittleEndian.PutUint64(hdr[8:], uint64(len(hdr)+len(data)))
-		binary.LittleEndian.PutUint64(hdr[16:], uint64(len(links)))
-		for i, l := range links {
-			binary.LittleEndian.PutUint64(hdr[24+i*8:], l)
-		}
-		buf.Write(hdr)
-		buf.Write(data)
-		return addr
-	}
-	writeText := func(s string) uint64 {
-		d := append([]byte(s), 0)
-		for len(d)%8 != 0 {
-			d = append(d, 0)
-		}
-		return writeBlock("##TX", nil, d)
-	}
-	writeCN := func(name string, next, comp, si, dataLink uint64, chType, syncType, dataType byte, byteOff, bitCount, flags, invBit uint32) uint64 {
-		data := make([]byte, 72)
-		data[0] = chType
-		data[1] = syncType
-		data[2] = dataType
-		binary.LittleEndian.PutUint32(data[4:], byteOff)
-		binary.LittleEndian.PutUint32(data[8:], bitCount)
-		binary.LittleEndian.PutUint32(data[12:], flags)
-		binary.LittleEndian.PutUint32(data[16:], invBit)
-		return writeBlock("##CN", []uint64{next, comp, writeText(name), si, 0, dataLink, 0, 0}, data)
-	}
+type mdfTestBuilder struct {
+	buf bytes.Buffer
+}
 
+func newMDFTestBuilder(hdData []byte) *mdfTestBuilder {
+	b := &mdfTestBuilder{}
 	idBlock := make([]byte, 64)
 	copy(idBlock[0:], "MDF     ")
 	copy(idBlock[8:], "4.10    ")
+	copy(idBlock[16:], "test    ")
 	binary.LittleEndian.PutUint16(idBlock[28:], 410)
-	buf.Write(idBlock)
+	b.buf.Write(idBlock)
+	if hdData == nil {
+		hdData = make([]byte, 32)
+	}
+	b.block("##HD", make([]uint64, 6), hdData)
+	return b
+}
 
+func (b *mdfTestBuilder) block(id string, links []uint64, data []byte) uint64 {
+	for b.buf.Len()%8 != 0 {
+		b.buf.WriteByte(0)
+	}
+	addr := uint64(b.buf.Len())
+	hdr := make([]byte, 24+len(links)*8)
+	copy(hdr, id)
+	binary.LittleEndian.PutUint64(hdr[8:], uint64(len(hdr)+len(data)))
+	binary.LittleEndian.PutUint64(hdr[16:], uint64(len(links)))
+	for i, l := range links {
+		binary.LittleEndian.PutUint64(hdr[24+i*8:], l)
+	}
+	b.buf.Write(hdr)
+	b.buf.Write(data)
+	return addr
+}
+
+func (b *mdfTestBuilder) text(s string) uint64 {
+	d := append([]byte(s), 0)
+	for len(d)%8 != 0 {
+		d = append(d, 0)
+	}
+	return b.block("##TX", nil, d)
+}
+
+func (b *mdfTestBuilder) cn(name string, next, comp, si, dataLink uint64, chType, syncType, dataType byte, byteOff, bitCount, flags, invBit uint32) uint64 {
+	data := make([]byte, 72)
+	data[0] = chType
+	data[1] = syncType
+	data[2] = dataType
+	binary.LittleEndian.PutUint32(data[4:], byteOff)
+	binary.LittleEndian.PutUint32(data[8:], bitCount)
+	binary.LittleEndian.PutUint32(data[12:], flags)
+	binary.LittleEndian.PutUint32(data[16:], invBit)
+	return b.block("##CN", []uint64{next, comp, b.text(name), si, 0, dataLink, 0, 0}, data)
+}
+
+func (b *mdfTestBuilder) finish(firstDG uint64) []byte {
+	img := b.buf.Bytes()
+	binary.LittleEndian.PutUint64(img[64+24:], firstDG)
+	return img
+}
+
+func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
+	t.Helper()
 	// HD block with local-time flag (bit 0) and wall-clock 2026-06-01 12:00:00.
 	hdData := make([]byte, 32)
 	wall := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
 	binary.LittleEndian.PutUint64(hdData[0:], uint64(wall.UnixNano()))
 	hdData[12] = 1 // local time flag, no tz offset
-	writeBlock("##HD", make([]uint64, 6), hdData)
+	b := newMDFTestBuilder(hdData)
 
 	// Sibling VLSD CG (recordID=2, flags=1)
 	vlsdCGData := make([]byte, 32)
 	binary.LittleEndian.PutUint64(vlsdCGData[0:], 2)
 	binary.LittleEndian.PutUint64(vlsdCGData[8:], 2)
 	binary.LittleEndian.PutUint16(vlsdCGData[16:], 1) // VLSD flag
-	vlsdCG := writeBlock("##CG", make([]uint64, 6), vlsdCGData)
+	vlsdCG := b.block("##CG", make([]uint64, 6), vlsdCGData)
 
 	// Parent CAN_DataFrame CG (recordID=1):
 	// sampleSize = 27 bytes + 1 invalidation byte = 28 bytes
 	// Layout: time(0..8), Bus(8..10), ID(10..14), DLC(14), Dir_UTF8(15..19), DataBytes_VLSD_Off(19..27), invByte(27)
-	si := writeBlock("##SI", []uint64{writeText("CAN1"), writeText("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
+	si := b.block("##SI", []uint64{b.text("CAN1"), b.text("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
 	// dataType=10 (byte array) on VLSD channel must still read offset as unsigned LE.
-	cnData := writeCN("CAN_DataFrame.DataBytes", 0, 0, 0, vlsdCG, 1, 0, 10, 19, 64, (1<<10)|0x02, 0) // inv bit 0
-	cnDir := writeCN("CAN_DataFrame.Dir", cnData, 0, 0, 0, 0, 0, 7, 15, 32, 1<<10, 0)                // UTF-8 text "Tx\x00\x00"
-	cnDLC := writeCN("CAN_DataFrame.DLC", cnDir, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10, 0)
-	cnID := writeCN("CAN_DataFrame.ID", cnDLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
-	cnBus := writeCN("CAN_DataFrame.BusChannel", cnID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
-	cnStruct := writeCN("CAN_DataFrame", 0, cnBus, si, 0, 0, 0, 10, 8, 19*8, 1<<10, 0)
-	cnTime := writeCN("time", cnStruct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
+	cnData := b.cn("CAN_DataFrame.DataBytes", 0, 0, 0, vlsdCG, 1, 0, 10, 19, 64, (1<<10)|0x02, 0) // inv bit 0
+	cnDir := b.cn("CAN_DataFrame.Dir", cnData, 0, 0, 0, 0, 0, 7, 15, 32, 1<<10, 0)                // UTF-8 text "Tx\x00\x00"
+	cnDLC := b.cn("CAN_DataFrame.DLC", cnDir, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10, 0)
+	cnID := b.cn("CAN_DataFrame.ID", cnDLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
+	cnBus := b.cn("CAN_DataFrame.BusChannel", cnID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
+	cnStruct := b.cn("CAN_DataFrame", 0, cnBus, si, 0, 0, 0, 10, 8, 19*8, 1<<10, 0)
+	cnTime := b.cn("time", cnStruct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
 
 	// Unsorted DG data stream (1-byte record ID):
 	// VLSD rec 0 (id=2): len=4, DE AD BE EF (offset 0 in VLSD stream)
@@ -405,7 +421,7 @@ func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
 	writeCANRec(0.010, 0, 0)
 	writeCANRec(0.020, 0, 1)
 
-	dtAddr := writeBlock("##DT", nil, dt.Bytes())
+	dtAddr := b.block("##DT", nil, dt.Bytes())
 	cg1Data := make([]byte, 32)
 	binary.LittleEndian.PutUint64(cg1Data[0:], 1)
 	binary.LittleEndian.PutUint64(cg1Data[8:], 2)
@@ -413,12 +429,9 @@ func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
 	binary.LittleEndian.PutUint16(cg1Data[18:], '.')
 	binary.LittleEndian.PutUint32(cg1Data[24:], 27)
 	binary.LittleEndian.PutUint32(cg1Data[28:], 1)
-	cg1 := writeBlock("##CG", []uint64{vlsdCG, cnTime, writeText("CAN_DataFrame"), si, 0, 0}, cg1Data)
-	dg := writeBlock("##DG", []uint64{0, cg1, dtAddr, 0}, []byte{1, 0, 0, 0, 0, 0, 0, 0})
-
-	img := buf.Bytes()
-	binary.LittleEndian.PutUint64(img[64+24:], dg)
-	return img
+	cg1 := b.block("##CG", []uint64{vlsdCG, cnTime, b.text("CAN_DataFrame"), si, 0, 0}, cg1Data)
+	dg := b.block("##DG", []uint64{0, cg1, dtAddr, 0}, []byte{1, 0, 0, 0, 0, 0, 0, 0})
+	return b.finish(dg)
 }
 
 // buildSyntheticAdvancedMF4 constructs a minimal finalized MDF 4.10 image with:
@@ -428,65 +441,15 @@ func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
 //   - DG3: Decoded non-bus-logging numeric channel group (must produce a diagnostic)
 func buildSyntheticAdvancedMF4(t *testing.T) []byte {
 	t.Helper()
-	var buf bytes.Buffer
-	align := func() {
-		for buf.Len()%8 != 0 {
-			buf.WriteByte(0)
-		}
-	}
-	writeBlock := func(id string, links []uint64, data []byte) uint64 {
-		align()
-		addr := uint64(buf.Len())
-		hdr := make([]byte, 24+len(links)*8)
-		copy(hdr, id)
-		binary.LittleEndian.PutUint64(hdr[8:], uint64(len(hdr)+len(data)))
-		binary.LittleEndian.PutUint64(hdr[16:], uint64(len(links)))
-		for i, l := range links {
-			binary.LittleEndian.PutUint64(hdr[24+i*8:], l)
-		}
-		buf.Write(hdr)
-		buf.Write(data)
-		return addr
-	}
-	writeText := func(s string) uint64 {
-		d := append([]byte(s), 0)
-		for len(d)%8 != 0 {
-			d = append(d, 0)
-		}
-		return writeBlock("##TX", nil, d)
-	}
-	writeCN := func(name string, next, comp, si, dataLink uint64, chType, syncType, dataType byte, byteOff, bitCount uint32, flags uint32) uint64 {
-		data := make([]byte, 72)
-		data[0] = chType
-		data[1] = syncType
-		data[2] = dataType
-		binary.LittleEndian.PutUint32(data[4:], byteOff)
-		binary.LittleEndian.PutUint32(data[8:], bitCount)
-		binary.LittleEndian.PutUint32(data[12:], flags)
-		return writeBlock("##CN", []uint64{next, comp, writeText(name), si, 0, dataLink, 0, 0}, data)
-	}
-
-	// ID block (64 bytes)
-	idBlock := make([]byte, 64)
-	copy(idBlock[0:], "MDF     ")
-	copy(idBlock[8:], "4.10    ")
-	copy(idBlock[16:], "test    ")
-	binary.LittleEndian.PutUint16(idBlock[28:], 410)
-	buf.Write(idBlock)
-
-	// HD block at offset 64 (link 0 patched at end).
-	hdAddr := writeBlock("##HD", make([]uint64, 6), make([]byte, 32))
-	if hdAddr != 64 {
-		t.Fatalf("HD at %d, want 64", hdAddr)
-	}
+	b := newMDFTestBuilder(nil)
 
 	// --- DG3: Decoded non-bus-logging numeric group ---
-	decSig := writeCN("EngineSpeed", 0, 0, 0, 0, 0, 0, 4, 8, 64, 0)
-	decTime := writeCN("time", decSig, 0, 0, 0, 2, 1, 4, 0, 64, 0)
+	decSig := b.cn("EngineSpeed", 0, 0, 0, 0, 0, 0, 4, 8, 64, 0, 0)
+	decTime := b.cn("time", decSig, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
 	cg3Data := make([]byte, 32)
 	binary.LittleEndian.PutUint32(cg3Data[24:], 16)
-	cg3 := writeBlock("##CG", []uint64{0, decTime, writeText("DecodedSignals"), 0, 0, 0}, cg3Data)
-	dg3 := writeBlock("##DG", []uint64{0, cg3, 0, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
+	cg3 := b.block("##CG", []uint64{0, decTime, b.text("DecodedSignals"), 0, 0, 0}, cg3Data)
+	dg3 := b.block("##DG", []uint64{0, cg3, 0, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
 
 	// --- DG2: Bus 2 CAN FD with VLSD DataBytes in ##SD ---
 	var sdPayload bytes.Buffer
@@ -494,17 +457,17 @@ func buildSyntheticAdvancedMF4(t *testing.T) []byte {
 	for i := range 12 {
 		sdPayload.WriteByte(byte(0xA0 + i))
 	}
-	sdAddr := writeBlock("##SD", nil, sdPayload.Bytes())
-	// Record layout (27 bytes): time(0..8), Bus(8..10), ID(10..14), DLC(14), DataLength(15), EDL(16), DataBytes_VLSD_Offset(17..25)
-	si2 := writeBlock("##SI", []uint64{writeText("CAN2"), writeText("CAN2"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
-	cn2Data := writeCN("CAN_DataFrame.DataBytes", 0, 0, 0, sdAddr, 1, 0, 0, 17, 64, 1<<10)
-	cn2EDL := writeCN("CAN_DataFrame.EDL", cn2Data, 0, 0, 0, 0, 0, 0, 16, 8, 1<<10)
-	cn2Len := writeCN("CAN_DataFrame.DataLength", cn2EDL, 0, 0, 0, 0, 0, 0, 15, 8, 1<<10)
-	cn2DLC := writeCN("CAN_DataFrame.DLC", cn2Len, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10)
-	cn2ID := writeCN("CAN_DataFrame.ID", cn2DLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10)
-	cn2Bus := writeCN("CAN_DataFrame.BusChannel", cn2ID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10)
-	cn2Struct := writeCN("CAN_DataFrame", 0, cn2Bus, si2, 0, 0, 0, 10, 8, 17*8, 1<<10)
-	cn2Time := writeCN("time", cn2Struct, 0, 0, 0, 2, 1, 4, 0, 64, 0)
+	sdAddr := b.block("##SD", nil, sdPayload.Bytes())
+	// Record layout (25 bytes): time(0..8), Bus(8..10), ID(10..14), DLC(14), DataLength(15), EDL(16), DataBytes_VLSD_Offset(17..25)
+	si2 := b.block("##SI", []uint64{b.text("CAN2"), b.text("CAN2"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
+	cn2Data := b.cn("CAN_DataFrame.DataBytes", 0, 0, 0, sdAddr, 1, 0, 0, 17, 64, 1<<10, 0)
+	cn2EDL := b.cn("CAN_DataFrame.EDL", cn2Data, 0, 0, 0, 0, 0, 0, 16, 8, 1<<10, 0)
+	cn2Len := b.cn("CAN_DataFrame.DataLength", cn2EDL, 0, 0, 0, 0, 0, 0, 15, 8, 1<<10, 0)
+	cn2DLC := b.cn("CAN_DataFrame.DLC", cn2Len, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10, 0)
+	cn2ID := b.cn("CAN_DataFrame.ID", cn2DLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
+	cn2Bus := b.cn("CAN_DataFrame.BusChannel", cn2ID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
+	cn2Struct := b.cn("CAN_DataFrame", 0, cn2Bus, si2, 0, 0, 0, 10, 8, 17*8, 1<<10, 0)
+	cn2Time := b.cn("time", cn2Struct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
 	rec2 := make([]byte, 25)
 	binary.LittleEndian.PutUint64(rec2[0:], math.Float64bits(0.020))
 	binary.LittleEndian.PutUint16(rec2[8:], 2)
@@ -513,24 +476,24 @@ func buildSyntheticAdvancedMF4(t *testing.T) []byte {
 	rec2[15] = 12                               // DataLength
 	rec2[16] = 1                                // EDL
 	binary.LittleEndian.PutUint64(rec2[17:], 0) // offset 0 in SD
-	dt2 := writeBlock("##DT", nil, rec2)
+	dt2 := b.block("##DT", nil, rec2)
 	cg2Data := make([]byte, 32)
 	binary.LittleEndian.PutUint64(cg2Data[8:], 1)
 	binary.LittleEndian.PutUint16(cg2Data[16:], 0x06)
 	binary.LittleEndian.PutUint16(cg2Data[18:], '.')
 	binary.LittleEndian.PutUint32(cg2Data[24:], uint32(len(rec2)))
-	cg2 := writeBlock("##CG", []uint64{0, cn2Time, writeText("CAN_DataFrame"), si2, 0, 0}, cg2Data)
-	dg2 := writeBlock("##DG", []uint64{dg3, cg2, dt2, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
+	cg2 := b.block("##CG", []uint64{0, cn2Time, b.text("CAN_DataFrame"), si2, 0, 0}, cg2Data)
+	dg2 := b.block("##DG", []uint64{dg3, cg2, dt2, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
 
 	// --- DG1: Bus 1 classical CAN with transposed DZ (rowSize = 23) ---
 	// Record layout (23 bytes): time(0..8), Bus(8..10), ID(10..14), DLC(14), DataBytes(15..23)
-	si1 := writeBlock("##SI", []uint64{writeText("CAN1"), writeText("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
-	cn1Data := writeCN("CAN_DataFrame.DataBytes", 0, 0, 0, 0, 0, 0, 10, 15, 64, 1<<10)
-	cn1DLC := writeCN("CAN_DataFrame.DLC", cn1Data, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10)
-	cn1ID := writeCN("CAN_DataFrame.ID", cn1DLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10)
-	cn1Bus := writeCN("CAN_DataFrame.BusChannel", cn1ID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10)
-	cn1Struct := writeCN("CAN_DataFrame", 0, cn1Bus, si1, 0, 0, 0, 10, 8, 15*8, 1<<10)
-	cn1Time := writeCN("time", cn1Struct, 0, 0, 0, 2, 1, 4, 0, 64, 0)
+	si1 := b.block("##SI", []uint64{b.text("CAN1"), b.text("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
+	cn1Data := b.cn("CAN_DataFrame.DataBytes", 0, 0, 0, 0, 0, 0, 10, 15, 64, 1<<10, 0)
+	cn1DLC := b.cn("CAN_DataFrame.DLC", cn1Data, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10, 0)
+	cn1ID := b.cn("CAN_DataFrame.ID", cn1DLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
+	cn1Bus := b.cn("CAN_DataFrame.BusChannel", cn1ID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
+	cn1Struct := b.cn("CAN_DataFrame", 0, cn1Bus, si1, 0, 0, 0, 10, 8, 15*8, 1<<10, 0)
+	cn1Time := b.cn("time", cn1Struct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
 
 	const rowSize = 23
 	rawRows := make([]byte, rowSize*2)
@@ -567,19 +530,15 @@ func buildSyntheticAdvancedMF4(t *testing.T) []byte {
 	binary.LittleEndian.PutUint64(dzData[8:16], uint64(len(transposed)))
 	binary.LittleEndian.PutUint64(dzData[16:24], uint64(zbuf.Len()))
 	copy(dzData[24:], zbuf.Bytes())
-	dzAddr := writeBlock("##DZ", nil, dzData)
+	dzAddr := b.block("##DZ", nil, dzData)
 
 	cg1Data := make([]byte, 32)
 	binary.LittleEndian.PutUint64(cg1Data[8:], 2)
 	binary.LittleEndian.PutUint16(cg1Data[16:], 0x06)
 	binary.LittleEndian.PutUint16(cg1Data[18:], '.')
 	binary.LittleEndian.PutUint32(cg1Data[24:], rowSize)
-	cg1 := writeBlock("##CG", []uint64{0, cn1Time, writeText("CAN_DataFrame"), si1, 0, 0}, cg1Data)
-	dg1 := writeBlock("##DG", []uint64{dg2, cg1, dzAddr, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
+	cg1 := b.block("##CG", []uint64{0, cn1Time, b.text("CAN_DataFrame"), si1, 0, 0}, cg1Data)
+	dg1 := b.block("##DG", []uint64{dg2, cg1, dzAddr, 0}, []byte{0, 0, 0, 0, 0, 0, 0, 0})
 
-	// Patch HD link 0 -> dg1.
-	img := buf.Bytes()
-	binary.LittleEndian.PutUint64(img[64+24:], dg1)
-	_ = os.ErrNotExist
-	return img
+	return b.finish(dg1)
 }

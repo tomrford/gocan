@@ -439,28 +439,7 @@ func decodeJ1939Series(
 			}
 			// When r == Range{}, prefix == effective, so we can check direction
 			// and decode in a single atomic pass over the frozen snapshot.
-			if r == (gocan.Range{}) {
-				var hasRx, hasTx bool
-				for ev := range prefixSeq {
-					if ev.Bus != opts.Bus || !ev.Frame.Flags.Has(gocan.FrameExtended) || pgnOf(ev.Frame.ID) != targetPGN {
-						continue
-					}
-					if ev.Frame.Flags.Has(gocan.FrameRemote) || !frameFormatCompatible(ev.Frame, message) {
-						continue
-					}
-					if ev.Direction == gocan.DirectionReceive {
-						hasRx = true
-					} else if ev.Direction == gocan.DirectionTransmit {
-						hasTx = true
-					}
-					if hasRx && hasTx {
-						return nil, gocan.Cursor{}, fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
-					}
-					decodeEvent(ev)
-				}
-				return series, next, nil
-			}
-
+			decodeDirectly := r == (gocan.Range{})
 			var hasRx, hasTx bool
 			for ev := range prefixSeq {
 				if ev.Bus != opts.Bus || !ev.Frame.Flags.Has(gocan.FrameExtended) || pgnOf(ev.Frame.ID) != targetPGN {
@@ -477,6 +456,12 @@ func decodeJ1939Series(
 				if hasRx && hasTx {
 					return nil, gocan.Cursor{}, fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
 				}
+				if decodeDirectly {
+					decodeEvent(ev)
+				}
+			}
+			if decodeDirectly {
+				return series, next, nil
 			}
 
 			seq, next, err := capture.Frames(effective)

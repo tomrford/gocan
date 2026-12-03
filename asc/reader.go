@@ -151,7 +151,7 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 		if lineNum == 1 {
 			line = bytes.TrimPrefix(line, []byte{0xEF, 0xBB, 0xBF})
 		}
-		line = trimASCIIWhitespace(line)
+		line = bytes.Trim(line, " \t\r")
 		if len(line) > 0 {
 			if err := state.processLine(lineNum, line); err != nil {
 				readErr = err
@@ -367,10 +367,10 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 	}
 	if bytes.Equal(line, []byte("internal events logged")) ||
 		bytes.Equal(line, []byte("no internal events logged")) ||
-		hasPrefixFoldASCII(line, "End TriggerBlock") {
+		hasPrefixFold(line, "End TriggerBlock") {
 		return nil
 	}
-	if rest, ok := stripPrefixASCII(line, "date "); ok {
+	if rest, ok := bytes.CutPrefix(line, []byte("date ")); ok {
 		if !r.hasStart {
 			if parsed, err := parseVectorDate(string(rest), r.location); err == nil {
 				utc := parsed.UTC()
@@ -383,14 +383,14 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 		}
 		return nil
 	}
-	if hasPrefixFoldASCII(line, "Begin Triggerblock") {
+	if hasPrefixFold(line, "Begin Triggerblock") {
 		// Each trigger block restarts relative timestamps from zero and may
 		// carry its own block start date. A trigger block date before any
 		// records sets Metadata.StartTime; later blocks update blockStart
 		// without shifting Metadata.StartTime forward.
 		r.relOffset = 0
-		if rest, ok := stripPrefixFoldASCII(line, "Begin Triggerblock "); ok {
-			if parsed, err := parseVectorDate(string(rest), r.location); err == nil {
+		if len(line) > len("Begin Triggerblock ") && line[len("Begin Triggerblock")] == ' ' {
+			if parsed, err := parseVectorDate(string(line[len("Begin Triggerblock "):]), r.location); err == nil {
 				utc := parsed.UTC()
 				r.blockStart = utc
 				if len(r.staged) == 0 || (r.hasStart && utc.Before(r.fileStart)) {
@@ -401,7 +401,7 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 		}
 		return nil
 	}
-	if hasPrefixASCII(line, "base ") {
+	if bytes.HasPrefix(line, []byte("base ")) {
 		return r.parseBaseLine(lineNum, line)
 	}
 
@@ -469,12 +469,7 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 			r.addDiagnostic(lineNum, "invalid ErrorFrame channel %q", string(first))
 			return nil
 		}
-		ev, err := gocan.NewErrorFrameEvent(bus, ts)
-		if err != nil {
-			r.addDiagnostic(lineNum, "invalid ErrorFrame event: %v", err)
-			return nil
-		}
-		return r.emitEvent(ev)
+		return r.emitErrorFrame(lineNum, bus, ts)
 	}
 
 	// Classical CAN: <ts> <ch> <id>[x] <dir> <d|r> ...
@@ -537,18 +532,8 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 		if extended {
 			frame.Flags = gocan.FrameExtended
 		}
-		for i := range dataLen {
-			bTok, ok := tok.next()
-			if !ok {
-				r.addDiagnostic(lineNum, "truncated classical CAN payload (got %d of %d bytes)", i, dataLen)
-				return nil
-			}
-			b, err := parseByte(r.radix, bTok)
-			if err != nil {
-				r.addDiagnostic(lineNum, "invalid payload byte %q", string(bTok))
-				return nil
-			}
-			frame.Data[i] = b
+		if !r.parsePayload(lineNum, &tok, frame.Data[:dataLen]) {
+			return nil
 		}
 		return r.emitFrame(gocan.FrameEvent{
 			Bus:       bus,
@@ -584,10 +569,42 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 	}
 }
 
+func (r *ascReader) parsePayload(lineNum int, tok *lineTokens, dst []byte) bool {
+	for i := range dst {
+		bTok, ok := tok.next()
+		if !ok {
+			r.addDiagnostic(lineNum, "truncated CAN payload (got %d of %d bytes)", i, len(dst))
+			return false
+		}
+		b, err := parseByte(r.radix, bTok)
+		if err != nil {
+			r.addDiagnostic(lineNum, "invalid payload byte %q", string(bTok))
+			return false
+		}
+		dst[i] = b
+	}
+	return true
+}
+
+func (r *ascReader) emitErrorFrame(lineNum int, bus gocan.BusID, ts time.Time) error {
+	ev, err := gocan.NewErrorFrameEvent(bus, ts)
+	if err != nil {
+		r.addDiagnostic(lineNum, "invalid ErrorFrame event: %v", err)
+		return nil
+	}
+	return r.emitEvent(ev)
+}
+
 func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error {
-	chTok, ok := tok.next()
+	need := func(what string) ([]byte, bool) {
+		b, ok := tok.next()
+		if !ok {
+			r.addDiagnostic(lineNum, "truncated CANFD line: missing %s", what)
+		}
+		return b, ok
+	}
+	chTok, ok := need("channel")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing channel")
 		return nil
 	}
 	bus, err := r.parseBus(lineNum, chTok)
@@ -595,36 +612,24 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 		r.addDiagnostic(lineNum, "invalid CANFD channel %q", string(chTok))
 		return nil
 	}
-	dirTok, ok := tok.next()
+	dirTok, ok := need("direction")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing direction")
 		return nil
 	}
-	if equalFoldASCII(dirTok, "ErrorFrame") {
-		ev, err := gocan.NewErrorFrameEvent(bus, ts)
-		if err != nil {
-			r.addDiagnostic(lineNum, "invalid CANFD ErrorFrame event: %v", err)
-			return nil
-		}
-		return r.emitEvent(ev)
+	if strings.EqualFold(string(dirTok), "ErrorFrame") {
+		return r.emitErrorFrame(lineNum, bus, ts)
 	}
 	dir := parseDirection(dirTok)
 	if dir == 0 {
 		r.addDiagnostic(lineNum, "invalid CANFD direction %q", string(dirTok))
 		return nil
 	}
-	idTok, ok := tok.next()
+	idTok, ok := need("identifier")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing identifier")
 		return nil
 	}
-	if equalFoldASCII(idTok, "ErrorFrame") {
-		ev, err := gocan.NewErrorFrameEvent(bus, ts)
-		if err != nil {
-			r.addDiagnostic(lineNum, "invalid CANFD ErrorFrame event: %v", err)
-			return nil
-		}
-		return r.emitEvent(ev)
+	if strings.EqualFold(string(idTok), "ErrorFrame") {
+		return r.emitErrorFrame(lineNum, bus, ts)
 	}
 	id, extended, err := parseID(r.radix, idTok)
 	if err != nil {
@@ -633,40 +638,27 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 	}
 
 	// Optional symbolic name token (e.g. "-" or message name) precedes BRS/ESI.
-	afterID, ok := tok.next()
+	brsTok, ok := need("BRS")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing BRS")
 		return nil
 	}
-	var brsTok []byte
-	if isUnsignedDecimal(afterID) {
-		brsTok = afterID
-	} else {
-		brsTok, ok = tok.next()
-		if !ok {
-			r.addDiagnostic(lineNum, "truncated CANFD line: missing BRS after symbol")
+	if !isUnsignedDecimal(brsTok) {
+		if brsTok, ok = need("BRS"); !ok {
 			return nil
 		}
 	}
-	esiTok, ok := tok.next()
+	esiTok, ok := need("ESI")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing ESI")
 		return nil
 	}
-	brs, err := parseBitFlag(brsTok)
-	if err != nil {
-		r.addDiagnostic(lineNum, "invalid CANFD BRS flag %q", string(brsTok))
+	brs, err1 := parseBitFlag(brsTok)
+	esi, err2 := parseBitFlag(esiTok)
+	if err1 != nil || err2 != nil {
+		r.addDiagnostic(lineNum, "invalid CANFD BRS/ESI flags %q %q", string(brsTok), string(esiTok))
 		return nil
 	}
-	esi, err := parseBitFlag(esiTok)
-	if err != nil {
-		r.addDiagnostic(lineNum, "invalid CANFD ESI flag %q", string(esiTok))
-		return nil
-	}
-
-	dlcTok, ok := tok.next()
+	dlcTok, ok := need("DLC")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing DLC")
 		return nil
 	}
 	dlc, err := parseDLC(dlcTok)
@@ -674,9 +666,8 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 		r.addDiagnostic(lineNum, "invalid CANFD DLC %q", string(dlcTok))
 		return nil
 	}
-	lenTok, ok := tok.next()
+	lenTok, ok := need("data length")
 	if !ok {
-		r.addDiagnostic(lineNum, "truncated CANFD line: missing data length")
 		return nil
 	}
 	dataLen, err := parseUnsigned(lenTok, 10, gocan.MaxDataLength)
@@ -686,18 +677,8 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 	}
 
 	var dataBuf [gocan.MaxDataLength]byte
-	for i := range int(dataLen) {
-		bTok, ok := tok.next()
-		if !ok {
-			r.addDiagnostic(lineNum, "truncated CANFD payload (got %d of %d bytes)", i, dataLen)
-			return nil
-		}
-		b, err := parseByte(r.radix, bTok)
-		if err != nil {
-			r.addDiagnostic(lineNum, "invalid CANFD payload byte %q", string(bTok))
-			return nil
-		}
-		dataBuf[i] = b
+	if !r.parsePayload(lineNum, tok, dataBuf[:int(dataLen)]) {
+		return nil
 	}
 
 	// The CANFD record layout also carries classical CAN data and remote frames.
@@ -706,8 +687,7 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 		ascFlagRemoteFrame = 1 << 4
 		ascFlagFDFrame     = 1 << 12
 	)
-	isFD := true
-	isRemote := false
+	isFD, isRemote := true, false
 	if _, ok := tok.next(); ok {
 		if _, ok := tok.next(); ok {
 			if flagsTok, ok := tok.next(); ok {
@@ -725,12 +705,7 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 			r.addDiagnostic(lineNum, "invalid CANFD-layout remote frame: %v", err)
 			return nil
 		}
-		return r.emitFrame(gocan.FrameEvent{
-			Bus:       bus,
-			Timestamp: ts,
-			Direction: dir,
-			Frame:     frame,
-		})
+		return r.emitFrame(gocan.FrameEvent{Bus: bus, Timestamp: ts, Direction: dir, Frame: frame})
 	}
 
 	expectedLen, err := gocan.DLCToLength(dlc, isFD)
@@ -752,17 +727,11 @@ func (r *ascReader) parseCANFD(lineNum int, ts time.Time, tok *lineTokens) error
 			flags |= gocan.FrameErrorStateIndicator
 		}
 	}
-	frame := gocan.Frame{
-		ID:    id,
-		Data:  dataBuf,
-		DLC:   dlc,
-		Flags: flags,
-	}
 	return r.emitFrame(gocan.FrameEvent{
 		Bus:       bus,
 		Timestamp: ts,
 		Direction: dir,
-		Frame:     frame,
+		Frame:     gocan.Frame{ID: id, Data: dataBuf, DLC: dlc, Flags: flags},
 	})
 }
 
@@ -771,7 +740,7 @@ func (r *ascReader) parseCANStatus(lineNum int, ts time.Time, tok *lineTokens) e
 	if !ok {
 		return nil
 	}
-	rest := string(trimASCIIWhitespace(tok.rest()))
+	rest := string(bytes.Trim(tok.rest(), " \t\r"))
 	status, ok := strings.CutPrefix(rest, "Status:")
 	if !ok {
 		return nil
@@ -899,10 +868,10 @@ func (r *ascReader) parseBus(lineNum int, tok []byte) (gocan.BusID, error) {
 }
 
 func parseDirection(tok []byte) gocan.Direction {
-	switch {
-	case equalFoldASCII(tok, "Rx"):
+	switch s := string(tok); {
+	case strings.EqualFold(s, "Rx"):
 		return gocan.DirectionReceive
-	case equalFoldASCII(tok, "Tx"), equalFoldASCII(tok, "TxRq"):
+	case strings.EqualFold(s, "Tx"), strings.EqualFold(s, "TxRq"):
 		return gocan.DirectionTransmit
 	default:
 		return 0
@@ -1063,35 +1032,18 @@ func parseVectorDate(text string, loc *time.Location) (time.Time, error) {
 	return t, nil
 }
 
+var ascMonths = map[string]time.Month{
+	"jan": time.January, "feb": time.February,
+	"mar": time.March, "mrz": time.March, "mär": time.March,
+	"apr": time.April, "may": time.May, "mai": time.May,
+	"jun": time.June, "jul": time.July, "aug": time.August,
+	"sep": time.September, "oct": time.October, "okt": time.October,
+	"nov": time.November, "dec": time.December, "dez": time.December,
+}
+
 func parseMonth(text string) (time.Month, bool) {
-	switch strings.ToLower(text) {
-	case "jan":
-		return time.January, true
-	case "feb":
-		return time.February, true
-	case "mar", "mrz", "mär":
-		return time.March, true
-	case "apr":
-		return time.April, true
-	case "may", "mai":
-		return time.May, true
-	case "jun":
-		return time.June, true
-	case "jul":
-		return time.July, true
-	case "aug":
-		return time.August, true
-	case "sep":
-		return time.September, true
-	case "oct", "okt":
-		return time.October, true
-	case "nov":
-		return time.November, true
-	case "dec", "dez":
-		return time.December, true
-	default:
-		return 0, false
-	}
+	m, ok := ascMonths[strings.ToLower(text)]
+	return m, ok
 }
 
 func parseTimeOfDay(text string) (hour, minute, second, nsec int, err error) {
@@ -1206,18 +1158,6 @@ func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r'
 }
 
-func trimASCIIWhitespace(b []byte) []byte {
-	start := 0
-	for start < len(b) && isASCIIWhitespace(b[start]) {
-		start++
-	}
-	end := len(b)
-	for end > start && isASCIIWhitespace(b[end-1]) {
-		end--
-	}
-	return b[start:end]
-}
-
 func isUnsignedDecimal(b []byte) bool {
 	if len(b) == 0 {
 		return false
@@ -1259,52 +1199,8 @@ func parseUnsigned(b []byte, radix int, maxValue uint64) (uint64, error) {
 	return value, nil
 }
 
-func hasPrefixASCII(b []byte, prefix string) bool {
-	return len(b) >= len(prefix) && string(b[:len(prefix)]) == prefix
-}
-
-func stripPrefixASCII(b []byte, prefix string) ([]byte, bool) {
-	if hasPrefixASCII(b, prefix) {
-		return b[len(prefix):], true
-	}
-	return nil, false
-}
-
-func hasPrefixFoldASCII(b []byte, prefix string) bool {
-	if len(b) < len(prefix) {
-		return false
-	}
-	return equalFoldASCII(b[:len(prefix)], prefix)
-}
-
-func stripPrefixFoldASCII(b []byte, prefix string) ([]byte, bool) {
-	if hasPrefixFoldASCII(b, prefix) {
-		return b[len(prefix):], true
-	}
-	return nil, false
-}
-
-func equalFoldASCII(b []byte, s string) bool {
-	if len(b) != len(s) {
-		return false
-	}
-	for i := range len(b) {
-		a := b[i]
-		c := s[i]
-		if a == c {
-			continue
-		}
-		if a >= 'A' && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if a != c {
-			return false
-		}
-	}
-	return true
+func hasPrefixFold(b []byte, prefix string) bool {
+	return len(b) >= len(prefix) && strings.EqualFold(string(b[:len(prefix)]), prefix)
 }
 
 func addInt64Checked(a, b int64) (int64, bool) {
