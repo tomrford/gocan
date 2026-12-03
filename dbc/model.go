@@ -134,8 +134,9 @@ type Message struct {
 	Attributes map[string]AttributeValue
 	Comment    string
 
-	bitRateSwitch bool
-	codec         *messageCodec
+	bitRateSwitch  bool
+	formatExplicit bool
+	codec          *messageCodec
 }
 
 // Values maps runtime-loaded signal names to their values. Encoding accepts

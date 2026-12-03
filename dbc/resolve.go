@@ -408,6 +408,7 @@ func (r *resolver) resolveFrameFormats() error {
 				return semanticError(r.messagePositions[index], "BA_", "message %q: %v", message.Name, err)
 			}
 			message.Format = resolved
+			message.formatExplicit = true
 		} else {
 			if protocol != nil && strings.EqualFold(protocol.Text, "J1939") {
 				message.Format = FrameFormatJ1939

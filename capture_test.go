@@ -2193,3 +2193,104 @@ func TestCaptureStreamingContracts(t *testing.T) {
 		t.Fatalf("stale cursor after re-entrant Clear = %v, want ErrCursorOutOfRange", err)
 	}
 }
+
+func TestCaptureKeysTimeBoundsAndRecordWriter(t *testing.T) {
+	capture := newTestCapture(2, 16)
+	if keys := capture.Keys(); len(keys) != 0 {
+		t.Fatalf("empty Keys() = %+v, want empty", keys)
+	}
+	if _, _, ok := capture.TimeBounds(); ok {
+		t.Fatal("empty TimeBounds() ok = true, want false")
+	}
+
+	// Append across multiple chunks, out-of-order timestamps, multiple buses,
+	// standard/extended IDs, and Rx/Tx directions, plus an event.
+	t0 := captureTestBase
+	tEarly := t0.Add(-5 * time.Millisecond)
+	tLate := t0.Add(25 * time.Millisecond)
+
+	ev1 := testDataEvent(t, testBus1, 0x200, 0, []byte{1, 2}, 0, DirectionTransmit)
+	ev1.Timestamp = t0
+	ev2 := testDataEvent(t, testBus0, 0x100, FrameExtended, []byte{3, 4}, 0, DirectionReceive)
+	ev2.Timestamp = tEarly
+	ev3 := testDataEvent(t, testBus0, 0x100, 0, []byte{5, 6}, 0, DirectionReceive)
+	ev3.Timestamp = t0.Add(10 * time.Millisecond)
+	busEv, err := NewErrorFrameEvent(testBus1, tLate)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stream via RecordWriter into capture, then verify WriteRecords -> RecordWriter transfer.
+	w := capture.RecordWriter()
+	for _, f := range []FrameEvent{ev1, ev2, ev3} {
+		if err := w.WriteFrame(f); err != nil {
+			t.Fatalf("WriteFrame: %v", err)
+		}
+	}
+	if err := w.WriteEvent(busEv); err != nil {
+		t.Fatalf("WriteEvent: %v", err)
+	}
+	if len(capture.chunks) < 2 {
+		t.Fatalf("chunks = %d, want >= 2 to exercise multi-chunk Keys/TimeBounds", len(capture.chunks))
+	}
+
+	wantKeys := []FrameKey{
+		{Bus: testBus0, ID: 0x100, Extended: false, Direction: DirectionReceive},
+		{Bus: testBus0, ID: 0x100, Extended: true, Direction: DirectionReceive},
+		{Bus: testBus1, ID: 0x200, Extended: false, Direction: DirectionTransmit},
+	}
+	if got := capture.Keys(); !slices.Equal(got, wantKeys) {
+		t.Fatalf("Keys() = %+v, want %+v", got, wantKeys)
+	}
+	earliest, latest, ok := capture.TimeBounds()
+	if !ok || !earliest.Equal(tEarly) || !latest.Equal(tLate) {
+		t.Fatalf("TimeBounds() = (%v, %v, %t), want (%v, %v, true)", earliest, latest, ok, tEarly, tLate)
+	}
+
+	// Copy into a second Capture through WriteRecords -> RecordWriter.
+	dst := NewCapture()
+	if _, err := capture.WriteRecords(Range{}, dst.RecordWriter()); err != nil {
+		t.Fatalf("WriteRecords to dst.RecordWriter: %v", err)
+	}
+	if dst.Len() != capture.Len() {
+		t.Fatalf("dst.Len() = %d, want %d", dst.Len(), capture.Len())
+	}
+	if !slices.Equal(dst.Keys(), wantKeys) {
+		t.Fatalf("dst.Keys() = %+v, want %+v", dst.Keys(), wantKeys)
+	}
+
+	// Prune chunk 0 (ev1 + ev2): Keys and TimeBounds must reflect only remaining chunk(s).
+	chunk0End := Cursor{
+		generation: capture.generation,
+		chunk:      capture.chunks[0].sequence,
+		record:     uint32(len(capture.chunks[0].records) - 1),
+	}
+	if err := capture.Prune(chunk0End); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	wantAfterPrune := []FrameKey{
+		{Bus: testBus0, ID: 0x100, Extended: false, Direction: DirectionReceive},
+	}
+	if got := capture.Keys(); !slices.Equal(got, wantAfterPrune) {
+		t.Fatalf("Keys() after Prune = %+v, want %+v", got, wantAfterPrune)
+	}
+	earliest, latest, ok = capture.TimeBounds()
+	if !ok || !earliest.Equal(ev3.Timestamp) || !latest.Equal(tLate) {
+		t.Fatalf("TimeBounds() after Prune = (%v, %v, %t), want (%v, %v, true)", earliest, latest, ok, ev3.Timestamp, tLate)
+	}
+
+	// Clear resets Keys and TimeBounds.
+	capture.Clear()
+	if keys := capture.Keys(); len(keys) != 0 {
+		t.Fatalf("Keys() after Clear = %+v, want empty", keys)
+	}
+	if _, _, ok := capture.TimeBounds(); ok {
+		t.Fatal("TimeBounds() after Clear ok = true, want false")
+	}
+
+	// Nil Capture RecordWriter fails cleanly instead of panicking.
+	var nilCapture *Capture
+	if err := nilCapture.RecordWriter().WriteFrame(ev1); err == nil {
+		t.Fatal("nil Capture RecordWriter.WriteFrame succeeded, want error")
+	}
+}
