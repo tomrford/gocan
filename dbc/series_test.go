@@ -164,6 +164,31 @@ BA_ "VFrameFormat" BO_ 514 14 ;
 	if err != nil || !slices.Equal(paddedSeries[0].Values, []float64{42}) {
 		t.Fatalf("PaddedFD DecodeSeries = (%+v, %v), want [42]", paddedSeries, err)
 	}
+
+	// J1939 defined via ProtocolType (without explicit VFrameFormat) must reject CAN FD frames.
+	const j1939ProtoDBC = `VERSION ""
+NS_ :
+BS_:
+BU_: ECU
+BO_ 2364540158 EEC1: 8 ECU
+ SG_ Speed : 0|8@1+ (1,0) [0|255] "" ECU
+BA_DEF_ "ProtocolType" STRING ;
+BA_ "ProtocolType" "J1939" ;
+`
+	jDB, err := dbc.Parse("j1939.dbc", strings.NewReader(j1939ProtoDBC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jMsg, _ := jDB.MessageByName("EEC1")
+	jCap := gocan.NewCapture()
+	fdJ, _ := gocan.NewFrame(0x0CF00400, []byte{42, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended|gocan.FrameFD)
+	clJ, _ := gocan.NewFrame(0x0CF00400, []byte{99, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended)
+	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionReceive, Frame: fdJ})
+	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base.Add(time.Millisecond), Direction: gocan.DirectionReceive, Frame: clJ})
+	jSeries, _, err := jMsg.DecodeSeries(jCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Speed")
+	if err != nil || !slices.Equal(jSeries[0].Values, []float64{99}) {
+		t.Fatalf("J1939 ProtocolType DecodeSeries = (%+v, %v), want [99] (FD frame skipped)", jSeries, err)
+	}
 }
 
 func BenchmarkSignalDecoderPayload(b *testing.B) {

@@ -355,13 +355,54 @@ func (message *Message) DecodeSeries(
 			otherDir = gocan.DirectionReceive
 		}
 		otherKey := gocan.FrameKey{Bus: opts.Bus, ID: message.ID, Extended: message.Extended, Direction: otherDir}
+		var postHasKey, postHasOther bool
 		for _, k := range capture.Keys() {
-			if k == otherKey {
+			if k == key {
+				postHasKey = true
+			} else if k == otherKey {
+				postHasOther = true
+			}
+		}
+		if postHasOther {
+			if postHasKey || r != (gocan.Range{}) {
 				return nil, gocan.Cursor{}, fmt.Errorf("%w: message %q (%#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, message.ID, opts.Bus)
 			}
+			// Clear() replaced the capture between Keys() and Series(Range{});
+			// fall back to a single atomic Frames(Range{}) snapshot.
+			return decodeNonJ1939AutoAtomic(message, capture, r, opts, series, decodeEvent)
 		}
 	}
 	for ev := range seq {
+		decodeEvent(ev)
+	}
+	return series, next, nil
+}
+
+func decodeNonJ1939AutoAtomic(
+	message *Message,
+	capture *gocan.Capture,
+	r gocan.Range,
+	opts SeriesOptions,
+	series []SignalSeries,
+	decodeEvent func(gocan.FrameEvent),
+) ([]SignalSeries, gocan.Cursor, error) {
+	seq, next, err := capture.Frames(r)
+	if err != nil {
+		return nil, next, err
+	}
+	var sawRx, sawTx bool
+	for ev := range seq {
+		if ev.Bus != opts.Bus || ev.Frame.ID != message.ID || ev.Frame.Flags.Has(gocan.FrameExtended) != message.Extended {
+			continue
+		}
+		if ev.Direction == gocan.DirectionReceive {
+			sawRx = true
+		} else if ev.Direction == gocan.DirectionTransmit {
+			sawTx = true
+		}
+		if sawRx && sawTx {
+			return nil, gocan.Cursor{}, fmt.Errorf("%w: message %q (%#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, message.ID, opts.Bus)
+		}
 		decodeEvent(ev)
 	}
 	return series, next, nil
@@ -416,21 +457,26 @@ func decodeJ1939Series(
 			return nil, next, err
 		}
 		stillSingle := true
+		var postHasOrig, postHasOtherDir bool
 		for _, k := range capture.Keys() {
 			if k.Bus != opts.Bus || !k.Extended || pgnOf(k.ID) != targetPGN {
 				continue
 			}
-			if k != matchingKeys[0] {
-				if opts.Direction == DirectionAuto && k.Direction != matchingKeys[0].Direction {
-					return nil, gocan.Cursor{}, fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
-				}
-				if opts.Direction == DirectionAuto ||
-					(dir == DirectionReceive && k.Direction == gocan.DirectionReceive) ||
-					(dir == DirectionTransmit && k.Direction == gocan.DirectionTransmit) {
-					stillSingle = false
-					break
-				}
+			if k == matchingKeys[0] {
+				postHasOrig = true
+				continue
 			}
+			if opts.Direction == DirectionAuto && k.Direction != matchingKeys[0].Direction {
+				postHasOtherDir = true
+			}
+			if opts.Direction == DirectionAuto ||
+				(dir == DirectionReceive && k.Direction == gocan.DirectionReceive) ||
+				(dir == DirectionTransmit && k.Direction == gocan.DirectionTransmit) {
+				stillSingle = false
+			}
+		}
+		if postHasOtherDir && (postHasOrig || r != (gocan.Range{})) {
+			return nil, gocan.Cursor{}, fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
 		}
 		if stillSingle {
 			for ev := range seq {
@@ -440,13 +486,20 @@ func decodeJ1939Series(
 		}
 	}
 
-	// Atomic fallback: resolve direction (if DirectionAuto) against both
-	// retained keys and the same Capture snapshot used for the ranged read.
+	// Atomic fallback: resolve direction (if DirectionAuto) from the same
+	// Capture snapshot as the ranged read. When r == Range{}, Frames(r) visits
+	// all retained records so prior Keys() state is not needed (avoiding false
+	// ambiguity across Capture.Clear); when r carries a non-zero cursor, Clear
+	// fails Frames(r) with ErrCursorOutOfRange so hasRx/hasTx share the same
+	// generation.
 	seq, next, err := capture.Frames(r)
 	if err != nil {
 		return nil, next, err
 	}
-	sawRx, sawTx := hasRx, hasTx
+	var sawRx, sawTx bool
+	if r != (gocan.Range{}) {
+		sawRx, sawTx = hasRx, hasTx
+	}
 	for ev := range seq {
 		if ev.Bus != opts.Bus || !ev.Frame.Flags.Has(gocan.FrameExtended) || pgnOf(ev.Frame.ID) != targetPGN {
 			continue
@@ -481,6 +534,9 @@ func frameMatchesMessageID(frame gocan.Frame, message *Message) bool {
 }
 
 func frameFormatCompatible(frame gocan.Frame, message *Message) bool {
+	if message.Format == FrameFormatJ1939 {
+		return !frame.Flags.Has(gocan.FrameFD) && message.Length <= 8
+	}
 	msgFD := message.Format == FrameFormatStandardCANFD || message.Format == FrameFormatExtendedCANFD
 	frameFD := frame.Flags.Has(gocan.FrameFD)
 	if message.formatExplicit && frameFD != msgFD {

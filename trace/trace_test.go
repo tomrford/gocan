@@ -387,6 +387,29 @@ func TestTraceLimitsAndUnsupportedFormat(t *testing.T) {
 	if err != nil || cMax.Len() != 1 {
 		t.Fatalf("MF4 streaming MaxInt64 = (len=%d, err=%v), want (1, nil)", cMax.Len(), err)
 	}
+
+	// Exact-limit probe must propagate non-EOF reader error rather than masking it as ErrUnsupportedFormat.
+	sentinelErr := errors.New("boom I/O error")
+	errReader := &afterBytesErrReader{data: []byte("abcd"), err: sentinelErr}
+	if _, _, err := trace.Load(errReader, "unknown.bin", trace.Options{
+		Limits: trace.Limits{MaxInputBytes: 4},
+	}); !errors.Is(err, sentinelErr) {
+		t.Fatalf("exact-limit probe err = %v, want %v", err, sentinelErr)
+	}
+}
+
+type afterBytesErrReader struct {
+	data []byte
+	err  error
+}
+
+func (r *afterBytesErrReader) Read(p []byte) (int, error) {
+	if len(r.data) > 0 {
+		n := copy(p, r.data)
+		r.data = r.data[n:]
+		return n, nil
+	}
+	return 0, r.err
 }
 
 type countingReader struct {

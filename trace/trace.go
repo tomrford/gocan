@@ -276,7 +276,7 @@ func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) 
 	default:
 		if bounded.remaining <= 0 {
 			var probe [1]byte
-			if _, perr := bounded.Read(probe[:]); errors.Is(perr, ErrLimitExceeded) {
+			if _, perr := bounded.Read(probe[:]); perr != nil && !errors.Is(perr, io.EOF) {
 				return Metadata{}, perr
 			}
 		}
