@@ -319,6 +319,9 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 }
 
 func TestTraceLimitsAndUnsupportedFormat(t *testing.T) {
+	if got := trace.Detect("misnamed.mf4", []byte("date Tue Apr 28 10:00:00 2026\n")); got != trace.FormatASC {
+		t.Fatalf("Detect ASC header with .mf4 extension = %v, want FormatASC", got)
+	}
 	if _, _, err := trace.Load(strings.NewReader("not a trace"), "mystery.xyz", trace.Options{}); !errors.Is(err, trace.ErrUnsupportedFormat) {
 		t.Fatalf("unsupported format err = %v, want ErrUnsupportedFormat", err)
 	}

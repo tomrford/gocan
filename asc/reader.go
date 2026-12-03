@@ -77,13 +77,15 @@ func Load(input io.Reader, opts ReadOptions) (*gocan.Capture, Metadata, error) {
 	return capture, meta, nil
 }
 
-// Read streams frames and events from an ASC trace into dst in monotonically
-// non-decreasing timestamp order (preserving file order for equal timestamps).
+// Read parses frames and events from an ASC trace and writes them to dst in
+// monotonically non-decreasing timestamp order (preserving file order for equal
+// timestamps). Records are staged in memory (bounded by MaxDataBytes) before
+// flushing so out-of-order files and multi-trigger blocks are emitted in order.
 //
 // Malformed frame lines are skipped and recorded as Diagnostics rather than
-// failing the stream. Writer errors, I/O errors, malformed base directives,
-// and configured limit violations stop reading immediately and return the
-// Metadata gathered so far alongside the error.
+// failing the read. Writer errors, I/O errors, malformed base directives, and
+// configured limit violations stop reading, flush the accepted prefix, and
+// return the Metadata gathered so far alongside the error.
 func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, error) {
 	if input == nil {
 		return Metadata{}, errors.New("asc: reader requires an input")
@@ -119,18 +121,15 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 	}
 
 	state := ascReader{
-		dst:             dst,
-		location:        loc,
-		baseTime:        baseTime,
-		fileStart:       baseTime,
-		blockStart:      baseTime,
-		radix:           16,
-		relative:        false,
-		maxDataBytes:    maxData,
-		maxRecords:      opts.MaxRecords,
-		maxDiagnostics:  maxDiag,
-		buses:           make(map[gocan.BusID]struct{}),
-		mappedZeroBusOK: false,
+		dst:            dst,
+		location:       loc,
+		fileStart:      baseTime,
+		blockStart:     baseTime,
+		radix:          16,
+		maxDataBytes:   maxData,
+		maxRecords:     opts.MaxRecords,
+		maxDiagnostics: maxDiag,
+		buses:          make(map[gocan.BusID]struct{}),
 	}
 
 	br := bufio.NewReaderSize(input, min(maxLine, 64<<10))
@@ -163,21 +162,11 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 		}
 	}
 
-	// On MaxRecords, flush the records admitted up to the limit before returning
-	// ErrLimitExceeded so dst receives the accepted prefix consistently.
-	if readErr != nil {
-		if errors.Is(readErr, ErrLimitExceeded) && state.maxRecords > 0 && state.records >= state.maxRecords {
-			if ferr := state.flush(); ferr != nil {
-				return state.metadata(), ferr
-			}
-		}
-		return state.metadata(), readErr
-	}
-
+	// Deliver the accepted prefix even when a later line stopped the read.
 	if err := state.flush(); err != nil {
 		return state.metadata(), err
 	}
-	return state.metadata(), nil
+	return state.metadata(), readErr
 }
 
 type stagedRecord struct {
@@ -199,23 +188,17 @@ type stagedRecord struct {
 type ascReader struct {
 	dst          gocan.RecordWriter
 	location     *time.Location
-	baseTime     time.Time
 	fileStart    time.Time
 	blockStart   time.Time
 	hasStart     bool
 	radix        int
 	relative     bool
 	relOffset    int64
-	records      int64
 	maxRecords   int64
-	stagedBytes  int64
 	maxDataBytes int64
 
-	staged     []stagedRecord
-	payloads   []byte
-	hasLastTS  bool
-	lastTS     int64
-	outOfOrder bool
+	staged   []stagedRecord
+	payloads []byte
 
 	buses           map[gocan.BusID]struct{}
 	mappedZeroBusOK bool
@@ -252,24 +235,15 @@ func (r *ascReader) addDiagnostic(line int, format string, args ...any) {
 }
 
 func (r *ascReader) checkRecordLimit(payloadLen int) error {
-	if r.maxRecords > 0 && r.records >= r.maxRecords {
+	if r.maxRecords > 0 && int64(len(r.staged)) >= r.maxRecords {
 		return fmt.Errorf("%w: record count exceeds %d", ErrLimitExceeded, r.maxRecords)
 	}
 	need := int64(stagedRecordBytes + payloadLen)
-	if need > r.maxDataBytes-r.stagedBytes {
+	used := int64(len(r.staged))*stagedRecordBytes + int64(len(r.payloads))
+	if need > r.maxDataBytes-used {
 		return fmt.Errorf("%w: staged data exceeds %d bytes", ErrLimitExceeded, r.maxDataBytes)
 	}
-	r.records++
-	r.stagedBytes += need
 	return nil
-}
-
-func (r *ascReader) noteTimestamp(ts int64) {
-	if r.hasLastTS && ts < r.lastTS {
-		r.outOfOrder = true
-	}
-	r.hasLastTS = true
-	r.lastTS = ts
 }
 
 func (r *ascReader) emitFrame(event gocan.FrameEvent) error {
@@ -278,7 +252,6 @@ func (r *ascReader) emitFrame(event gocan.FrameEvent) error {
 		return err
 	}
 	ts := event.Timestamp.UnixNano()
-	r.noteTimestamp(ts)
 	offset := len(r.payloads)
 	if dataLen > 0 {
 		r.payloads = append(r.payloads, event.Frame.Data[:dataLen]...)
@@ -301,7 +274,6 @@ func (r *ascReader) emitEvent(event gocan.Event) error {
 		return err
 	}
 	ts := event.Timestamp.UnixNano()
-	r.noteTimestamp(ts)
 	r.staged = append(r.staged, stagedRecord{
 		timestamp:   ts,
 		bus:         event.Bus,
@@ -315,10 +287,9 @@ func (r *ascReader) emitEvent(event gocan.Event) error {
 }
 
 func (r *ascReader) flush() error {
-	if r.outOfOrder {
-		slices.SortStableFunc(r.staged, func(a, b stagedRecord) int {
-			return cmp.Compare(a.timestamp, b.timestamp)
-		})
+	byTime := func(a, b stagedRecord) int { return cmp.Compare(a.timestamp, b.timestamp) }
+	if !slices.IsSortedFunc(r.staged, byTime) {
+		slices.SortStableFunc(r.staged, byTime)
 	}
 	for i := range r.staged {
 		rec := &r.staged[i]
@@ -544,13 +515,18 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 
 	case bytes.Equal(kindTok, []byte("r")):
 		var dlc uint8
-		if dlcTok, ok := tok.next(); ok {
-			parsed, err := parseDLC(dlcTok)
-			if err != nil {
-				r.addDiagnostic(lineNum, "invalid remote CAN DLC %q", string(dlcTok))
-				return nil
+		if dlcTok, ok := tok.next(); ok && !bytes.HasPrefix(dlcTok, []byte("//")) {
+			// Vector ASC remote frames may omit the DLC and follow "r" directly
+			// with trailing key = value metadata (e.g. "Length = 239150").
+			nextTok, hasNext := tok.next()
+			if !hasNext || !bytes.Equal(nextTok, []byte("=")) {
+				parsed, err := parseDLC(dlcTok)
+				if err != nil {
+					r.addDiagnostic(lineNum, "invalid remote CAN DLC %q", string(dlcTok))
+					return nil
+				}
+				dlc = parsed
 			}
-			dlc = parsed
 		}
 		frame, err := gocan.NewRemoteFrame(id, dlc, extended)
 		if err != nil {
@@ -984,47 +960,30 @@ func parseDecimalSecondsNs(tok []byte) (int64, error) {
 }
 
 func parseVectorDate(text string, loc *time.Location) (time.Time, error) {
-	fields := strings.Fields(text)
 	// Expected: <dow> <Mon> <DD> <HH:MM:SS[.frac]> [am|pm] <YYYY>
+	fields := strings.Fields(text)
 	if len(fields) < 5 {
 		return time.Time{}, errors.New("too few date tokens")
 	}
-	month, ok := parseMonth(fields[1])
+	month, ok := ascMonths[strings.ToLower(fields[1])]
 	if !ok {
 		return time.Time{}, errors.New("invalid month")
 	}
-	day, err := strconv.Atoi(fields[2])
-	if err != nil || day < 1 || day > 31 {
-		return time.Time{}, errors.New("invalid day")
+	fields[1] = month.String()[:3]
+	if strings.IndexByte(fields[3], ':') == 1 {
+		fields[3] = "0" + fields[3]
 	}
-	hour, minute, second, nsec, err := parseTimeOfDay(fields[3])
+	layout, n := "Jan 2 15:04:05 2006", 5
+	if m := strings.ToUpper(fields[4]); m == "AM" || m == "PM" {
+		fields[4] = m
+		layout, n = "Jan 2 15:04:05 PM 2006", 6
+	}
+	if len(fields) < n {
+		return time.Time{}, errors.New("too few date tokens")
+	}
+	t, err := time.ParseInLocation(layout, strings.Join(fields[1:n], " "), loc)
 	if err != nil {
 		return time.Time{}, err
-	}
-	yearIndex := 4
-	if strings.EqualFold(fields[4], "am") || strings.EqualFold(fields[4], "pm") {
-		if len(fields) < 6 {
-			return time.Time{}, errors.New("missing year after meridiem")
-		}
-		isPM := strings.EqualFold(fields[4], "pm")
-		if hour >= 1 && hour <= 12 {
-			if hour == 12 {
-				hour = 0
-			}
-			if isPM {
-				hour += 12
-			}
-		}
-		yearIndex = 5
-	}
-	year, err := strconv.Atoi(fields[yearIndex])
-	if err != nil || year < 1678 || year > 2262 {
-		return time.Time{}, errors.New("invalid year")
-	}
-	t := time.Date(year, month, day, hour, minute, second, nsec, loc)
-	// Reject rolled-over calendar dates like Feb 30.
-	if t.Year() != year || t.Month() != month || t.Day() != day {
-		return time.Time{}, errors.New("invalid calendar date")
 	}
 	if !validUnixNano(t) {
 		return time.Time{}, errors.New("date outside nanosecond Unix range")
@@ -1039,54 +998,6 @@ var ascMonths = map[string]time.Month{
 	"jun": time.June, "jul": time.July, "aug": time.August,
 	"sep": time.September, "oct": time.October, "okt": time.October,
 	"nov": time.November, "dec": time.December, "dez": time.December,
-}
-
-func parseMonth(text string) (time.Month, bool) {
-	m, ok := ascMonths[strings.ToLower(text)]
-	return m, ok
-}
-
-func parseTimeOfDay(text string) (hour, minute, second, nsec int, err error) {
-	parts := strings.Split(text, ":")
-	if len(parts) != 3 {
-		return 0, 0, 0, 0, errors.New("invalid time of day")
-	}
-	hour, err = strconv.Atoi(parts[0])
-	if err != nil || hour < 0 || hour > 23 {
-		return 0, 0, 0, 0, errors.New("invalid hour")
-	}
-	minute, err = strconv.Atoi(parts[1])
-	if err != nil || minute < 0 || minute > 59 {
-		return 0, 0, 0, 0, errors.New("invalid minute")
-	}
-	secPart := parts[2]
-	var fracPart string
-	if before, after, found := strings.Cut(secPart, "."); found {
-		secPart = before
-		fracPart = after
-		if fracPart == "" || len(fracPart) > 9 {
-			return 0, 0, 0, 0, errors.New("invalid fractional seconds")
-		}
-	}
-	second, err = strconv.Atoi(secPart)
-	if err != nil || second < 0 || second > 59 {
-		return 0, 0, 0, 0, errors.New("invalid second")
-	}
-	if fracPart != "" {
-		if !isUnsignedDecimal([]byte(fracPart)) {
-			return 0, 0, 0, 0, errors.New("invalid fractional seconds")
-		}
-		frac, err := strconv.Atoi(fracPart)
-		if err != nil {
-			return 0, 0, 0, 0, errors.New("invalid fractional seconds")
-		}
-		scale := 1
-		for range 9 - len(fracPart) {
-			scale *= 10
-		}
-		nsec = frac * scale
-	}
-	return hour, minute, second, nsec, nil
 }
 
 func readBoundedLine(br *bufio.Reader, scratch *[]byte, maxBytes int) ([]byte, bool, error) {

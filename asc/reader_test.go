@@ -246,13 +246,14 @@ func TestReaderRealWorldCompatibilityAndDiagnostics(t *testing.T) {
 
 	t.Run("canfd_layout_remote_error_and_triggerblock_relative_reset", func(t *testing.T) {
 		input := strings.Join([]string{
-			"date Tue Apr 28 10:00:00.000 2026",
+			"date Tue Apr 28 9:00:00.000 am 2026",
 			"base hex timestamps relative",
-			"Begin Triggerblock Tue Apr 28 10:00:00.000 2026",
+			"Begin Triggerblock Tue Apr 28 9:00:00.000 am 2026",
 			"0.100000 CANFD 1 Rx ErrorFrame",
 			"0.050000 CANFD 1 Tx 200 - 0 0 4 0 0 0 10 0 0 0 0 0",
+			"0.010000 1 123 Rx r Length = 239150 BitCount = 47 ID = 291",
 			"End TriggerBlock",
-			"Begin Triggerblock Tue Apr 28 10:00:10.000 2026",
+			"Begin Triggerblock Tue Apr 28 9:00:10.000 am 2026",
 			"0.200000 1 123 Rx d 1 55",
 			"End TriggerBlock",
 		}, "\n")
@@ -271,19 +272,22 @@ func TestReaderRealWorldCompatibilityAndDiagnostics(t *testing.T) {
 		}
 		fSeq, _, _ := cap.Frames(gocan.Range{})
 		frames := slices.Collect(fSeq)
-		if len(frames) != 2 {
-			t.Fatalf("frames len = %d, want 2: %+v", len(frames), frames)
+		if len(frames) != 3 {
+			t.Fatalf("frames len = %d, want 3: %+v", len(frames), frames)
 		}
 		if !frames[0].Frame.Flags.Has(gocan.FrameRemote) || frames[0].Frame.Flags.Has(gocan.FrameFD) || frames[0].Frame.DLC != 4 {
 			t.Fatalf("expected classical remote frame from CANFD layout, got %+v", frames[0].Frame)
 		}
-		wantStart := time.Date(2026, time.April, 28, 10, 0, 0, 0, time.UTC)
+		if !frames[1].Frame.Flags.Has(gocan.FrameRemote) || frames[1].Frame.DLC != 0 || frames[1].Frame.ID != 0x123 {
+			t.Fatalf("expected omitted-DLC classical remote frame with trailing metadata, got %+v", frames[1].Frame)
+		}
+		wantStart := time.Date(2026, time.April, 28, 9, 0, 0, 0, time.UTC)
 		if !meta.HasStartTime || !meta.StartTime.Equal(wantStart) {
 			t.Fatalf("multi-trigger Metadata.StartTime = (%v, %t), want first block (%v, true)", meta.StartTime, meta.HasStartTime, wantStart)
 		}
-		wantSecond := time.Date(2026, time.April, 28, 10, 0, 10, 200_000_000, time.UTC)
-		if !frames[1].Timestamp.Equal(wantSecond) {
-			t.Fatalf("second triggerblock timestamp = %v, want %v", frames[1].Timestamp, wantSecond)
+		wantThird := time.Date(2026, time.April, 28, 9, 0, 10, 200_000_000, time.UTC)
+		if !frames[2].Timestamp.Equal(wantThird) {
+			t.Fatalf("second triggerblock timestamp = %v, want %v", frames[2].Timestamp, wantThird)
 		}
 	})
 

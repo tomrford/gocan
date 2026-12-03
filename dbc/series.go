@@ -151,32 +151,13 @@ func (d *SignalDecoder) DecodePayload(payload []byte) (value float64, active boo
 }
 
 // DecodeFrame validates frame against the message's identity and format rules
-// and decodes the signal's numeric physical value. Inactive multiplexed frames
-// return (0, false, nil).
+// (using the same contract as Message.Decode) and decodes the signal's numeric
+// physical value. Inactive multiplexed frames return (0, false, nil).
 func (d *SignalDecoder) DecodeFrame(frame gocan.Frame) (value float64, active bool, err error) {
-	if err := frame.Validate(); err != nil {
+	if err := d.message.validateFrame(frame); err != nil {
 		return 0, false, err
 	}
-	if d.message.Format == FrameFormatJ1939 && d.message.Length > 8 {
-		return 0, false, fmt.Errorf("%w: J1939 message %q length %d requires transport reassembly", ErrUnsupportedMessage, d.message.Name, d.message.Length)
-	}
-	if d.message.Length > gocan.MaxDataLength {
-		return 0, false, fmt.Errorf("%w: message %q length %d exceeds one CAN FD frame", ErrUnsupportedMessage, d.message.Name, d.message.Length)
-	}
-	if frame.Flags.Has(gocan.FrameRemote) {
-		return 0, false, fmt.Errorf("%w: message %q cannot decode a remote frame", ErrFrameMismatch, d.message.Name)
-	}
-	if !frameMatchesMessageID(frame, d.message) {
-		return 0, false, fmt.Errorf("%w: frame %#x does not match message %q", ErrFrameMismatch, frame.ID, d.message.Name)
-	}
-	if !frameFormatCompatible(frame, d.message) {
-		return 0, false, fmt.Errorf("%w: frame format or length does not match message %q", ErrFrameMismatch, d.message.Name)
-	}
-	payloadLen := frame.DataLength()
-	if payloadLen > int(d.message.Length) {
-		payloadLen = int(d.message.Length)
-	}
-	return d.DecodePayload(frame.Data[:payloadLen])
+	return d.DecodePayload(frame.Data[:d.message.Length])
 }
 
 // decodeSeriesPayload is the allocation-free hot path used by DecodeSeries.
@@ -329,17 +310,33 @@ func hasCompatibleFrame(capture *gocan.Capture, key gocan.FrameKey, prefixRange 
 	return false, nil
 }
 
-// effectiveUpperBound pins an unbounded Range to a single Capture end cursor so
-// direction checks and ranged reads share one exact generation and prefix.
-func effectiveRangeForAuto(capture *gocan.Capture, r gocan.Range) (effective gocan.Range, prefix gocan.Range, empty bool, err error) {
+// effectiveRangeForAuto pins an unbounded Range to a single Capture end cursor
+// so direction checks and ranged reads share one exact generation and prefix.
+func effectiveRangeForAuto(capture *gocan.Capture, r gocan.Range) (effective gocan.Range, prefix gocan.Range, empty bool) {
 	if end, bounded := r.End(); bounded {
-		return r, gocan.Between(gocan.Cursor{}, end), end == (gocan.Cursor{}), nil
+		return r, gocan.Between(gocan.Cursor{}, end), end == (gocan.Cursor{})
 	}
 	end := capture.End()
 	if end == (gocan.Cursor{}) {
-		return r, gocan.Between(gocan.Cursor{}, gocan.Cursor{}), true, nil
+		return r, gocan.Between(gocan.Cursor{}, gocan.Cursor{}), true
 	}
-	return gocan.Between(r.Start(), end), gocan.Between(gocan.Cursor{}, end), false, nil
+	return gocan.Between(r.Start(), end), gocan.Between(gocan.Cursor{}, end), false
+}
+
+// validateEmptyAutoRange checks r against an empty capture without taking an
+// unbounded snapshot that could advance past a concurrently appended frame.
+func validateEmptyAutoRange(capture *gocan.Capture, r gocan.Range) (gocan.Cursor, error) {
+	if r == (gocan.Range{}) {
+		return gocan.Cursor{}, nil
+	}
+	_, next, err := capture.Frames(gocan.Between(r.Start(), gocan.Cursor{}))
+	if err != nil {
+		return r.Start(), err
+	}
+	if _, bounded := r.End(); bounded {
+		return next, nil
+	}
+	return r.Start(), nil
 }
 
 func decodeNonJ1939Auto(
@@ -354,15 +351,18 @@ func decodeNonJ1939Auto(
 	txKey := gocan.FrameKey{Bus: opts.Bus, ID: message.ID, Extended: message.Extended, Direction: gocan.DirectionTransmit}
 
 	for {
-		effective, prefix, empty, err := effectiveRangeForAuto(capture, r)
-		if err != nil {
-			return nil, gocan.Cursor{}, err
-		}
+		effective, prefix, empty := effectiveRangeForAuto(capture, r)
 		if empty {
-			// Validate r (e.g. stale cursor after Clear) and return empty series.
-			_, next, err := capture.Series(rxKey, r)
+			next, err := validateEmptyAutoRange(capture, r)
 			if err != nil {
 				return nil, next, err
+			}
+			return series, next, nil
+		}
+		if end, _ := effective.End(); r.Start() == end {
+			_, next, err := capture.Frames(effective)
+			if err != nil {
+				return nil, r.Start(), err
 			}
 			return series, next, nil
 		}
@@ -382,7 +382,7 @@ func decodeNonJ1939Auto(
 			return nil, r.Start(), err
 		}
 		if hasRx && hasTx {
-			return nil, gocan.Cursor{}, fmt.Errorf("%w: message %q (%#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, message.ID, opts.Bus)
+			return nil, r.Start(), fmt.Errorf("%w: message %q (%#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, message.ID, opts.Bus)
 		}
 
 		chosen := rxKey
@@ -415,57 +415,67 @@ func decodeJ1939Series(
 
 	if opts.Direction == DirectionAuto {
 		for {
-			effective, prefix, empty, err := effectiveRangeForAuto(capture, r)
-			if err != nil {
-				return nil, gocan.Cursor{}, err
-			}
+			effective, prefix, empty := effectiveRangeForAuto(capture, r)
 			if empty {
-				_, next, err := capture.Frames(r)
+				next, err := validateEmptyAutoRange(capture, r)
 				if err != nil {
 					return nil, next, err
 				}
 				return series, next, nil
 			}
-
-			// Inspect compatible directions across the exact pinned prefix (Cursor{}, end]
-			// so concurrent Clear() invalidates prefix cleanly instead of mixing
-			// generations, and incompatible CAN FD frames never trigger ambiguity.
-			prefixSeq, next, err := capture.Frames(prefix)
-			if err != nil {
-				if errors.Is(err, gocan.ErrCursorOutOfRange) && r == (gocan.Range{}) {
-					continue
+			if end, _ := effective.End(); r.Start() == end {
+				_, next, err := capture.Frames(effective)
+				if err != nil {
+					return nil, r.Start(), err
 				}
-				return nil, r.Start(), err
+				return series, next, nil
 			}
-			// When r == Range{}, prefix == effective, so we can check direction
-			// and decode in a single atomic pass over the frozen snapshot.
-			decodeDirectly := r == (gocan.Range{})
+
+			// Resolve direction via retained Capture.Keys() + per-key indexed
+			// Series lookups bounded to prefix (Cursor{}, end]. This keeps
+			// incremental Since(cursor) polls O(matching keys) instead of
+			// rescanning the full capture history, while pinning one generation.
 			var hasRx, hasTx bool
-			for ev := range prefixSeq {
-				if ev.Bus != opts.Bus || !ev.Frame.Flags.Has(gocan.FrameExtended) || pgnOf(ev.Frame.ID) != targetPGN {
+			var checkErr error
+			for _, key := range capture.Keys() {
+				if key.Bus != opts.Bus || !key.Extended || pgnOf(key.ID) != targetPGN {
 					continue
 				}
-				if ev.Frame.Flags.Has(gocan.FrameRemote) || !frameFormatCompatible(ev.Frame, message) {
+				if key.Direction == gocan.DirectionReceive && hasRx {
 					continue
 				}
-				if ev.Direction == gocan.DirectionReceive {
+				if key.Direction == gocan.DirectionTransmit && hasTx {
+					continue
+				}
+				ok, err := hasCompatibleFrame(capture, key, prefix, message)
+				if err != nil {
+					checkErr = err
+					break
+				}
+				if !ok {
+					continue
+				}
+				if key.Direction == gocan.DirectionReceive {
 					hasRx = true
-				} else if ev.Direction == gocan.DirectionTransmit {
+				} else if key.Direction == gocan.DirectionTransmit {
 					hasTx = true
 				}
 				if hasRx && hasTx {
-					return nil, gocan.Cursor{}, fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
-				}
-				if decodeDirectly {
-					decodeEvent(ev)
+					return nil, r.Start(), fmt.Errorf("%w: J1939 message %q (PGN %#x) has both Rx and Tx frames on bus %d", ErrAmbiguousDirection, message.Name, targetPGN, opts.Bus)
 				}
 			}
-			if decodeDirectly {
-				return series, next, nil
+			if checkErr != nil {
+				if errors.Is(checkErr, gocan.ErrCursorOutOfRange) && r == (gocan.Range{}) {
+					continue
+				}
+				return nil, r.Start(), checkErr
 			}
 
 			seq, next, err := capture.Frames(effective)
 			if err != nil {
+				if errors.Is(err, gocan.ErrCursorOutOfRange) && r == (gocan.Range{}) {
+					continue
+				}
 				return nil, r.Start(), err
 			}
 			for ev := range seq {
@@ -501,13 +511,6 @@ func decodeJ1939Series(
 		decodeEvent(ev)
 	}
 	return series, next, nil
-}
-
-func frameMatchesMessageID(frame gocan.Frame, message *Message) bool {
-	if message.Format == FrameFormatJ1939 {
-		return frame.Flags.Has(gocan.FrameExtended) && pgnOf(frame.ID) == pgnOf(message.ID)
-	}
-	return frame.ID == message.ID && frame.Flags.Has(gocan.FrameExtended) == message.Extended
 }
 
 func frameFormatCompatible(frame gocan.Frame, message *Message) bool {

@@ -186,9 +186,52 @@ BA_ "ProtocolType" "J1939" ;
 	clJ, _ := gocan.NewFrame(0x0CF00400, []byte{99, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended)
 	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionTransmit, Frame: fdJ})
 	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base.Add(time.Millisecond), Direction: gocan.DirectionReceive, Frame: clJ})
-	jSeries, _, err := jMsg.DecodeSeries(jCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Speed")
+	jSeries, jCur, err := jMsg.DecodeSeries(jCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Speed")
 	if err != nil || !slices.Equal(jSeries[0].Values, []float64{99}) {
 		t.Fatalf("J1939 ProtocolType DecodeSeries = (%+v, %v), want [99] (incompatible FD Tx ignored)", jSeries, err)
+	}
+	// Incremental Since(jCur) with another source address on same PGN + ErrAmbiguousDirection keeps r.Start().
+	clJ2, _ := gocan.NewFrame(0x0CF00401, []byte{100, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended)
+	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base.Add(2 * time.Millisecond), Direction: gocan.DirectionReceive, Frame: clJ2})
+	jInc, jCur2, err := jMsg.DecodeSeries(jCap, gocan.Since(jCur), dbc.SeriesOptions{Bus: 1}, "Speed")
+	if err != nil || !slices.Equal(jInc[0].Values, []float64{100}) {
+		t.Fatalf("J1939 incremental DecodeSeries = (%+v, %v), want [100]", jInc, err)
+	}
+	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base.Add(3 * time.Millisecond), Direction: gocan.DirectionTransmit, Frame: clJ})
+	if _, retCur, err := jMsg.DecodeSeries(jCap, gocan.Since(jCur2), dbc.SeriesOptions{Bus: 1}, "Speed"); !errors.Is(err, dbc.ErrAmbiguousDirection) || retCur != jCur2 {
+		t.Fatalf("J1939 ambiguous Since(cur) = (cur=%+v, err=%v), want (cur=%+v, ErrAmbiguousDirection)", retCur, err, jCur2)
+	}
+
+	// Empty-capture DirectionAuto under concurrent first append must never advance next past an undecoded frame.
+	for _, isJ1939 := range []bool{false, true} {
+		for range 200 {
+			liveCap := gocan.NewCapture()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if isJ1939 {
+					_ = liveCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionReceive, Frame: clJ})
+				} else {
+					_ = liveCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionReceive, Frame: encodedFD})
+				}
+			}()
+			targetMsg, sigName := paddedMsg, "Val"
+			if isJ1939 {
+				targetMsg, sigName = jMsg, "Speed"
+			}
+			s1, c1, err := targetMsg.DecodeSeries(liveCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, sigName)
+			if err != nil {
+				t.Fatalf("live initial DecodeSeries: %v", err)
+			}
+			<-done
+			s2, _, err := targetMsg.DecodeSeries(liveCap, gocan.Since(c1), dbc.SeriesOptions{Bus: 1}, sigName)
+			if err != nil {
+				t.Fatalf("live follow-up DecodeSeries: %v", err)
+			}
+			if total := len(s1[0].Values) + len(s2[0].Values); total != 1 {
+				t.Fatalf("isJ1939=%t: initial(%d) + followup(%d) = %d samples, want 1", isJ1939, len(s1[0].Values), len(s2[0].Values), total)
+			}
+		}
 	}
 }
 

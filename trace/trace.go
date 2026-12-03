@@ -3,6 +3,7 @@
 package trace
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -18,11 +19,7 @@ import (
 )
 
 const (
-	defaultMaxInputBytes      = 512 << 20
-	defaultMaxDataBytes       = 512 << 20
-	defaultMaxAttachmentBytes = 64 << 20
-	defaultMaxLineBytes       = 64 << 10
-	defaultMaxDiagnostics     = 1024
+	defaultMaxInputBytes = 512 << 20
 )
 
 var (
@@ -60,14 +57,14 @@ func (f Format) String() string {
 // Limits bounds resource consumption while reading untrusted or large traces.
 // Zero values select safe defaults; MaxRecords 0 means unlimited.
 type Limits struct {
-	// MaxInputBytes caps total raw bytes read from a streaming io.Reader.
-	// Zero defaults to 512 MiB.
+	// MaxInputBytes caps total raw input bytes (for both files and streaming
+	// io.Readers). Zero defaults to 512 MiB.
 	MaxInputBytes int64
-	// MaxDataBytes caps decompressed/materialized data bytes in binary formats
-	// such as MF4. Zero defaults to 512 MiB.
+	// MaxDataBytes caps materialized data bytes (such as decompressed MF4
+	// blocks and staged ASC records). Zero defaults to 512 MiB.
 	MaxDataBytes int64
-	// MaxAttachmentBytes caps the uncompressed size of any embedded DBC
-	// attachment. Zero defaults to 64 MiB.
+	// MaxAttachmentBytes caps the cumulative uncompressed size of retained
+	// embedded DBC attachments. Zero defaults to 64 MiB.
 	MaxAttachmentBytes int64
 	// MaxRecords caps total emitted frames and events. Zero means unlimited.
 	MaxRecords int64
@@ -102,18 +99,10 @@ type Diagnostic struct {
 }
 
 // BusInfo describes one CAN bus observed in a trace.
-type BusInfo struct {
-	ID   gocan.BusID
-	Name string
-}
+type BusInfo = mf4.BusInfo
 
-// Database holds an embedded DBC extracted from a trace file.
-// Bus is 0 when the database is not linked to a specific CAN bus.
-type Database struct {
-	Bus  gocan.BusID
-	Name string
-	Data []byte
-}
+// Database holds an embedded DBC; Bus is 0 when it is not linked to one bus.
+type Database = mf4.Database
 
 // Metadata describes file-level properties and diagnostics from a trace read.
 type Metadata struct {
@@ -139,13 +128,13 @@ func Detect(name string, header []byte) Format {
 			return FormatMF4
 		}
 	}
+	if looksLikeASC(header) {
+		return FormatASC
+	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".mf4", ".mdf":
 		return FormatMF4
 	case ".asc":
-		return FormatASC
-	}
-	if looksLikeASC(header) {
 		return FormatASC
 	}
 	return FormatUnknown
@@ -241,21 +230,11 @@ func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) 
 
 	// Streaming path: apply MaxInputBytes during sniffing and preserve reader errors.
 	bounded := &boundedReader{r: input, remaining: maxInput}
-	var head [64]byte
-	sniffCap := int(min(int64(len(head)), maxInput))
-	n := 0
-	for n < sniffCap {
-		k, err := bounded.Read(head[n:sniffCap])
-		n += k
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return Metadata{}, err
-		}
+	combined := bufio.NewReader(bounded)
+	prefix, err := combined.Peek(64)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return Metadata{}, err
 	}
-	prefix := head[:n]
-	combined := io.MultiReader(bytes.NewReader(prefix), bounded)
 
 	format := opts.Format
 	if format == FormatUnknown {
@@ -274,37 +253,21 @@ func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) 
 		return streamMF4(bytes.NewReader(data), int64(len(data)), dst, opts)
 
 	default:
-		if bounded.remaining <= 0 {
-			var probe [1]byte
-			if _, perr := bounded.Read(probe[:]); perr != nil && !errors.Is(perr, io.EOF) {
-				return Metadata{}, perr
-			}
+		if _, perr := combined.Peek(len(prefix) + 1); perr != nil && !errors.Is(perr, io.EOF) {
+			return Metadata{}, perr
 		}
 		return Metadata{}, fmt.Errorf("%w: %q", ErrUnsupportedFormat, name)
 	}
 }
 
 func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, error) {
-	maxLine := opts.Limits.MaxLineBytes
-	if maxLine <= 0 {
-		maxLine = defaultMaxLineBytes
-	}
-	maxData := opts.Limits.MaxDataBytes
-	if maxData <= 0 {
-		maxData = defaultMaxDataBytes
-	}
-	maxDiag := opts.Limits.MaxDiagnostics
-	if maxDiag == 0 {
-		maxDiag = defaultMaxDiagnostics
-	}
-
 	am, err := asc.Read(r, dst, asc.ReadOptions{
 		BaseTime:       opts.BaseTime,
 		Location:       opts.Location,
-		MaxLineBytes:   maxLine,
-		MaxDataBytes:   maxData,
+		MaxLineBytes:   opts.Limits.MaxLineBytes,
+		MaxDataBytes:   opts.Limits.MaxDataBytes,
 		MaxRecords:     opts.Limits.MaxRecords,
-		MaxDiagnostics: maxDiag,
+		MaxDiagnostics: opts.Limits.MaxDiagnostics,
 	})
 	meta := Metadata{
 		Format:             FormatASC,
@@ -331,26 +294,13 @@ func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, err
 }
 
 func streamMF4(ra io.ReaderAt, size int64, dst gocan.RecordWriter, opts Options) (Metadata, error) {
-	maxData := opts.Limits.MaxDataBytes
-	if maxData <= 0 {
-		maxData = defaultMaxDataBytes
-	}
-	maxAtt := opts.Limits.MaxAttachmentBytes
-	if maxAtt <= 0 {
-		maxAtt = defaultMaxAttachmentBytes
-	}
-	maxDiag := opts.Limits.MaxDiagnostics
-	if maxDiag == 0 {
-		maxDiag = defaultMaxDiagnostics
-	}
-
 	mm, err := mf4.Read(ra, size, dst, mf4.ReadOptions{
 		BaseTime:           opts.BaseTime,
 		Location:           opts.Location,
-		MaxDataBytes:       maxData,
-		MaxAttachmentBytes: maxAtt,
+		MaxDataBytes:       opts.Limits.MaxDataBytes,
+		MaxAttachmentBytes: opts.Limits.MaxAttachmentBytes,
 		MaxRecords:         opts.Limits.MaxRecords,
-		MaxDiagnostics:     maxDiag,
+		MaxDiagnostics:     opts.Limits.MaxDiagnostics,
 	})
 	meta := Metadata{
 		Format:             FormatMF4,
@@ -360,19 +310,9 @@ func streamMF4(ra io.ReaderAt, size int64, dst gocan.RecordWriter, opts Options)
 		ToolVersion:        mm.ToolVersion,
 		Comment:            mm.Comment,
 		Properties:         mm.Properties,
+		Buses:              mm.Buses,
+		Databases:          mm.Databases,
 		DroppedDiagnostics: mm.DroppedDiagnostics,
-	}
-	if len(mm.Buses) > 0 {
-		meta.Buses = make([]BusInfo, len(mm.Buses))
-		for i, b := range mm.Buses {
-			meta.Buses[i] = BusInfo{ID: b.ID, Name: b.Name}
-		}
-	}
-	if len(mm.Databases) > 0 {
-		meta.Databases = make([]Database, len(mm.Databases))
-		for i, db := range mm.Databases {
-			meta.Databases[i] = Database{Bus: db.Bus, Name: db.Name, Data: db.Data}
-		}
 	}
 	if len(mm.Diagnostics) > 0 {
 		meta.Diagnostics = make([]Diagnostic, len(mm.Diagnostics))

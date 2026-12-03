@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -903,12 +904,8 @@ func (chunk *captureChunk) updateBounds(recordIndex uint32, timestamp int64) {
 		chunk.maxTimestamp = timestamp
 		return
 	}
-	if timestamp < chunk.minTimestamp {
-		chunk.minTimestamp = timestamp
-	}
-	if timestamp > chunk.maxTimestamp {
-		chunk.maxTimestamp = timestamp
-	}
+	chunk.minTimestamp = min(chunk.minTimestamp, timestamp)
+	chunk.maxTimestamp = max(chunk.maxTimestamp, timestamp)
 }
 
 // Keys returns every distinct FrameKey with at least one retained frame in the
@@ -919,49 +916,24 @@ func (capture *Capture) Keys() []FrameKey {
 	activeKeys := capture.active.keys
 	capture.mu.RUnlock()
 
-	if len(chunks) == 1 {
-		if len(activeKeys) == 0 {
-			return nil
-		}
-		keys := slices.Clone(activeKeys)
-		sortFrameKeys(keys)
-		return keys
-	}
-
 	seen := make(map[FrameKey]struct{}, len(activeKeys))
-	var keys []FrameKey
-	add := func(chunkKeys []FrameKey) {
-		for _, key := range chunkKeys {
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			keys = append(keys, key)
-		}
-	}
 	for _, chunk := range chunks[:len(chunks)-1] {
-		add(chunk.keys)
+		for _, key := range chunk.keys {
+			seen[key] = struct{}{}
+		}
 	}
-	add(activeKeys)
-	sortFrameKeys(keys)
-	return keys
-}
-
-func sortFrameKeys(keys []FrameKey) {
-	slices.SortFunc(keys, func(a, b FrameKey) int {
-		if c := cmp.Compare(a.Bus, b.Bus); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.ID, b.ID); c != 0 {
-			return c
-		}
+	for _, key := range activeKeys {
+		seen[key] = struct{}{}
+	}
+	return slices.SortedFunc(maps.Keys(seen), func(a, b FrameKey) int {
+		extended := 0
 		if a.Extended != b.Extended {
-			if !a.Extended {
-				return -1
+			extended = -1
+			if a.Extended {
+				extended = 1
 			}
-			return 1
 		}
-		return cmp.Compare(a.Direction, b.Direction)
+		return cmp.Or(cmp.Compare(a.Bus, b.Bus), cmp.Compare(a.ID, b.ID), extended, cmp.Compare(a.Direction, b.Direction))
 	})
 }
 
@@ -983,12 +955,8 @@ func (capture *Capture) TimeBounds() (earliest, latest time.Time, ok bool) {
 			ok = true
 			continue
 		}
-		if chunk.minTimestamp < minTS {
-			minTS = chunk.minTimestamp
-		}
-		if chunk.maxTimestamp > maxTS {
-			maxTS = chunk.maxTimestamp
-		}
+		minTS = min(minTS, chunk.minTimestamp)
+		maxTS = max(maxTS, chunk.maxTimestamp)
 	}
 	if !ok {
 		return time.Time{}, time.Time{}, false

@@ -297,6 +297,94 @@ func TestReaderErrorsLimitsAndAdvancedBlocks(t *testing.T) {
 			t.Fatal("expected diagnostic for invalidated DataBytes channel")
 		}
 	})
+
+	t.Run("mlsd_no_edl_dlc9_bad_non_master_cc_and_malformed_containers", func(t *testing.T) {
+		// MLSD DataBytes (channelType=5) + classical DLC=9/DataLength=8 without EDL +
+		// unrelated decoded channel with a broken CC block + zero-row DZ transposition.
+		b := newMDFTestBuilder(nil)
+		badCC := b.block("##CC", make([]uint64, 4), []byte{1, 0, 0, 0, 0, 0, 5, 0}) // truncated linear CC
+		decSigData := make([]byte, 72)
+		decSigData[2] = 4
+		binary.LittleEndian.PutUint32(decSigData[4:], 8)
+		binary.LittleEndian.PutUint32(decSigData[8:], 64)
+		decSig := b.block("##CN", []uint64{0, 0, b.text("Unrelated"), 0, badCC, 0, 0, 0}, decSigData)
+		decTime := b.cn("time", decSig, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
+		// Zero-row DZ transposition (rowSize=1<<20 on 4-byte payload) must return promptly.
+		var zbuf bytes.Buffer
+		zw := zlib.NewWriter(&zbuf)
+		_, _ = zw.Write([]byte{1, 2, 3, 4})
+		_ = zw.Close()
+		dzData := make([]byte, 24+zbuf.Len())
+		copy(dzData[0:2], "DT")
+		dzData[2] = 1
+		binary.LittleEndian.PutUint32(dzData[4:8], 1<<20)
+		binary.LittleEndian.PutUint64(dzData[8:16], 4)
+		binary.LittleEndian.PutUint64(dzData[16:24], uint64(zbuf.Len()))
+		copy(dzData[24:], zbuf.Bytes())
+		dzEmpty := b.block("##DZ", nil, dzData)
+		cgDecData := make([]byte, 32)
+		binary.LittleEndian.PutUint32(cgDecData[24:], 16)
+		cgDec := b.block("##CG", []uint64{0, decTime, b.text("Decoded"), 0, 0, 0}, cgDecData)
+		dgDec := b.block("##DG", []uint64{0, cgDec, dzEmpty, 0}, make([]byte, 8))
+
+		// CAN_DataFrame with MLSD DataBytes (cn_type=5, cn_data -> cnLen) and no EDL channel.
+		// Record (24 bytes): time(0..8), Bus(8..10), ID(10..14), DLC(14), DataLength(15), DataBytes(16..24)
+		si := b.block("##SI", []uint64{b.text("CAN1"), b.text("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
+		cnLen := b.cn("CAN_DataFrame.DataLength", 0, 0, 0, 0, 0, 0, 0, 15, 8, 1<<10, 0)
+		cnData := b.cn("CAN_DataFrame.DataBytes", cnLen, 0, 0, cnLen, 5, 0, 10, 16, 64, 1<<10, 0)
+		cnDLC := b.cn("CAN_DataFrame.DLC", cnData, 0, 0, 0, 0, 0, 0, 14, 8, 1<<10, 0)
+		cnID := b.cn("CAN_DataFrame.ID", cnDLC, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
+		cnBus := b.cn("CAN_DataFrame.BusChannel", cnID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
+		cnStruct := b.cn("CAN_DataFrame", 0, cnBus, si, 0, 0, 0, 10, 8, 16*8, 1<<10, 0)
+		cnTime := b.cn("time", cnStruct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
+
+		rec := make([]byte, 24)
+		binary.LittleEndian.PutUint64(rec[0:], math.Float64bits(0.010))
+		binary.LittleEndian.PutUint16(rec[8:], 1)
+		binary.LittleEndian.PutUint32(rec[10:], 0x321)
+		rec[14] = 9 // Classical CAN DLC 9 with DataLength=8 (no EDL)
+		rec[15] = 8
+		copy(rec[16:24], []byte{1, 2, 3, 4, 5, 6, 7, 8})
+		dt := b.block("##DT", nil, rec)
+		cgData := make([]byte, 32)
+		binary.LittleEndian.PutUint64(cgData[8:], 1)
+		binary.LittleEndian.PutUint16(cgData[16:], 0x06)
+		binary.LittleEndian.PutUint16(cgData[18:], '.')
+		binary.LittleEndian.PutUint32(cgData[24:], uint32(len(rec)))
+		cg := b.block("##CG", []uint64{0, cnTime, b.text("CAN_DataFrame"), si, 0, 0}, cgData)
+		dg := b.block("##DG", []uint64{dgDec, cg, dt, 0}, make([]byte, 8))
+		img := b.finish(dg)
+
+		cap, meta, err := mf4.Load(bytes.NewReader(img), int64(len(img)), mf4.ReadOptions{})
+		if err != nil {
+			t.Fatalf("mf4.Load MLSD/DLC9: %v", err)
+		}
+		fSeq, _, _ := cap.Frames(gocan.Range{})
+		frames := slices.Collect(fSeq)
+		if len(frames) != 1 || frames[0].Frame.Flags.Has(gocan.FrameFD) || frames[0].Frame.DLC != 9 ||
+			!bytes.Equal(frames[0].Frame.Data[:8], []byte{1, 2, 3, 4, 5, 6, 7, 8}) {
+			t.Fatalf("MLSD/DLC9 frames = %+v (diags=%+v)", frames, meta.Diagnostics)
+		}
+
+		// Nested DL inside DL must be rejected with ErrInvalidFormat (no stack recursion).
+		b2 := newMDFTestBuilder(nil)
+		innerDT := b2.block("##DT", nil, rec)
+		innerDL := b2.block("##DL", []uint64{0, innerDT}, make([]byte, 16))
+		outerDL := b2.block("##DL", []uint64{0, innerDL}, make([]byte, 16))
+		si2 := b2.block("##SI", []uint64{b2.text("CAN1"), b2.text("CAN1"), 0}, []byte{2, 2, 0, 0, 0, 0, 0, 0})
+		cn2Len := b2.cn("CAN_DataFrame.DataLength", 0, 0, 0, 0, 0, 0, 0, 15, 8, 1<<10, 0)
+		cn2Data := b2.cn("CAN_DataFrame.DataBytes", cn2Len, 0, 0, 0, 0, 0, 10, 16, 64, 1<<10, 0)
+		cn2ID := b2.cn("CAN_DataFrame.ID", cn2Data, 0, 0, 0, 0, 0, 0, 10, 32, 1<<10, 0)
+		cn2Bus := b2.cn("CAN_DataFrame.BusChannel", cn2ID, 0, 0, 0, 0, 0, 0, 8, 16, 1<<10, 0)
+		cn2Struct := b2.cn("CAN_DataFrame", 0, cn2Bus, si2, 0, 0, 0, 10, 8, 16*8, 1<<10, 0)
+		cn2Time := b2.cn("time", cn2Struct, 0, 0, 0, 2, 1, 4, 0, 64, 0, 0)
+		cg2 := b2.block("##CG", []uint64{0, cn2Time, b2.text("CAN_DataFrame"), si2, 0, 0}, cgData)
+		dg2 := b2.block("##DG", []uint64{0, cg2, outerDL, 0}, make([]byte, 8))
+		nestedImg := b2.finish(dg2)
+		if _, _, err := mf4.Load(bytes.NewReader(nestedImg), int64(len(nestedImg)), mf4.ReadOptions{}); !errors.Is(err, mf4.ErrInvalidFormat) {
+			t.Fatalf("nested DL err = %v, want ErrInvalidFormat", err)
+		}
+	})
 }
 
 type mdfTestBuilder struct {

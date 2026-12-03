@@ -185,13 +185,13 @@ func (b *blockReader) collectData(offset uint64) ([]byte, error) {
 	}
 	var out []byte
 	seen := make(map[uint64]struct{})
-	if err := b.collectDataAt(offset, seen, &out); err != nil {
+	if err := b.collectDataAt(offset, false, seen, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (b *blockReader) collectDataAt(offset uint64, seen map[uint64]struct{}, out *[]byte) error {
+func (b *blockReader) collectDataAt(offset uint64, leaf bool, seen map[uint64]struct{}, out *[]byte) error {
 	for offset != 0 {
 		if _, dup := seen[offset]; dup {
 			return fmt.Errorf("%w: cycle in data block links at offset %d", ErrInvalidFormat, offset)
@@ -201,6 +201,9 @@ func (b *blockReader) collectDataAt(offset uint64, seen map[uint64]struct{}, out
 		hdr, err := b.readHeader(offset)
 		if err != nil {
 			return err
+		}
+		if id := string(hdr.id[:]); leaf && (id == "##DL" || id == "##HL") {
+			return fmt.Errorf("%w: nested data list at offset %d", ErrInvalidFormat, offset)
 		}
 		switch string(hdr.id[:]) {
 		case "##DT", "##DV", "##SD":
@@ -252,20 +255,27 @@ func (b *blockReader) collectDataAt(offset uint64, seen map[uint64]struct{}, out
 			case 0:
 				*out = append(*out, inflated...)
 			case 1:
-				if uint64(zipParam) > uint64(math.MaxInt) {
-					return fmt.Errorf("%w: invalid DZ transposition width %d", ErrInvalidFormat, zipParam)
+				if zipParam == 0 {
+					return fmt.Errorf("%w: invalid DZ transposition column width %d", ErrInvalidFormat, zipParam)
 				}
-				untransposed, err := untranspose(inflated, int(zipParam))
-				if err != nil {
-					return err
+				if uint64(zipParam) <= uint64(len(inflated)) {
+					untransposed, err := untranspose(inflated, int(zipParam))
+					if err != nil {
+						return err
+					}
+					*out = append(*out, untransposed...)
+				} else {
+					*out = append(*out, inflated...)
 				}
-				*out = append(*out, untransposed...)
 			default:
 				return fmt.Errorf("%w: unsupported DZ compression method %d", ErrInvalidFormat, zipType)
 			}
 			return nil
 
 		case "##DL":
+			if err := b.countMetaBlock(); err != nil {
+				return err
+			}
 			links, err := b.readLinks(hdr)
 			if err != nil {
 				return err
@@ -275,7 +285,7 @@ func (b *blockReader) collectDataAt(offset uint64, seen map[uint64]struct{}, out
 			}
 			for i := 1; i < len(links); i++ {
 				if links[i] != 0 {
-					if err := b.collectDataAt(links[i], seen, out); err != nil {
+					if err := b.collectDataAt(links[i], true, seen, out); err != nil {
 						return err
 					}
 				}
@@ -283,6 +293,9 @@ func (b *blockReader) collectDataAt(offset uint64, seen map[uint64]struct{}, out
 			offset = links[0]
 
 		case "##HL":
+			if err := b.countMetaBlock(); err != nil {
+				return err
+			}
 			links, err := b.readLinks(hdr)
 			if err != nil {
 				return err
@@ -321,9 +334,6 @@ func inflateZlibExact(compressed []byte, expected int) ([]byte, error) {
 	if buf.Len() != expected {
 		return nil, fmt.Errorf("%w: zlib inflated size %d does not match expected %d", ErrInvalidFormat, buf.Len(), expected)
 	}
-	if err := zr.Close(); err != nil {
-		return nil, fmt.Errorf("%w: zlib trailer: %v", ErrInvalidFormat, err)
-	}
 	return buf.Bytes(), nil
 }
 
@@ -331,9 +341,12 @@ func untranspose(data []byte, rowSize int) ([]byte, error) {
 	if rowSize <= 0 {
 		return nil, fmt.Errorf("%w: invalid DZ transposition column width %d", ErrInvalidFormat, rowSize)
 	}
+	rowCount := len(data) / rowSize
+	if rowCount == 0 {
+		return data, nil
+	}
+	matrixSize := rowCount * rowSize
 	out := make([]byte, len(data))
-	matrixSize := len(data) - (len(data) % rowSize)
-	rowCount := matrixSize / rowSize
 	for col := range rowSize {
 		base := col * rowCount
 		for row := range rowCount {
@@ -425,18 +438,12 @@ type mdfDataGroup struct {
 }
 
 type mdfAttachment struct {
-	address      uint64
-	name         string
-	mime         string
-	flags        uint16
-	md5Sum       [16]byte
-	originalSize uint64
-	embeddedSize uint64
-	data         []byte
+	address uint64
+	name    string
+	data    []byte
 }
 
 type mdfEvent struct {
-	address       uint64
 	evType        uint8
 	syncType      uint8
 	syncBaseValue int64
@@ -692,9 +699,12 @@ func (b *blockReader) parseChannelChain(first uint64, seen map[uint64]struct{}, 
 		if err != nil {
 			return err
 		}
-		conv, err := b.parseConversion(links[4])
-		if err != nil {
-			return err
+		var conv mdfConversion
+		if (data[0] == 2 || data[0] == 3) && data[1] == 1 {
+			conv, err = b.parseConversion(links[4])
+			if err != nil {
+				return err
+			}
 		}
 		var attachments []uint64
 		attCount := int(binary.LittleEndian.Uint16(data[22:24]))
@@ -805,20 +815,21 @@ func (b *blockReader) parseConversion(addr uint64) (mdfConversion, error) {
 	if err != nil {
 		return mdfConversion{}, err
 	}
-	valCount := int(binary.LittleEndian.Uint16(data[6:8]))
-	valOffset := 8
-	if len(data) >= 24+valCount*8 {
-		valOffset = 24
-	}
-	if valOffset+valCount*8 > len(data) {
-		return mdfConversion{}, fmt.Errorf("%w: truncated CC values at offset %d", ErrInvalidFormat, addr)
-	}
-	values := make([]float64, valCount)
-	for i := range valCount {
-		values[i] = math.Float64frombits(binary.LittleEndian.Uint64(data[valOffset+i*8:]))
+	kind := data[0]
+	var values []float64
+	if kind == 1 {
+		valCount := int(binary.LittleEndian.Uint16(data[6:8]))
+		const valOffset = 24 // after the header and physical range
+		if valOffset+valCount*8 > len(data) {
+			return mdfConversion{}, fmt.Errorf("%w: truncated CC values at offset %d", ErrInvalidFormat, addr)
+		}
+		values = make([]float64, valCount)
+		for i := range valCount {
+			values[i] = math.Float64frombits(binary.LittleEndian.Uint64(data[valOffset+i*8:]))
+		}
 	}
 	conv := mdfConversion{
-		kind:   data[0],
+		kind:   kind,
 		values: values,
 	}
 	b.ccCache[addr] = conv
@@ -865,20 +876,8 @@ func (b *blockReader) parseAttachments(first uint64, maxAttachmentBytes int64, a
 		}
 
 		flags := binary.LittleEndian.Uint16(atHdr[0:2])
-		var sum [16]byte
-		copy(sum[:], atHdr[8:24])
 		origSize := binary.LittleEndian.Uint64(atHdr[24:32])
 		embSize := binary.LittleEndian.Uint64(atHdr[32:40])
-
-		att := mdfAttachment{
-			address:      addr,
-			name:         name,
-			mime:         mime,
-			flags:        flags,
-			md5Sum:       sum,
-			originalSize: origSize,
-			embeddedSize: embSize,
-		}
 
 		isEmbedded := flags&attachmentEmbedded != 0
 		isCompressed := flags&2 != 0
@@ -915,19 +914,18 @@ func (b *blockReader) parseAttachments(first uint64, maxAttachmentBytes int64, a
 					payload = raw
 				}
 				if payload != nil && hasMD5 {
-					if md5.Sum(payload) != sum {
+					if md5.Sum(payload) != [16]byte(atHdr[8:24]) {
 						addDiag(int64(addr), "embedded DBC %q MD5 checksum mismatch", displayAttachmentName(name, "DBC"))
 						payload = nil
 					}
 				}
 				if payload != nil {
 					attUsed += origSize
-					att.data = payload
+					attachments = append(attachments, mdfAttachment{address: addr, name: name, data: payload})
 				}
 			}
 		}
 
-		attachments = append(attachments, att)
 		addr = links[0]
 	}
 	return attachments, nil
@@ -970,7 +968,6 @@ func (b *blockReader) parseEvents(first uint64, addDiag func(int64, string, ...a
 			return nil, err
 		}
 		events = append(events, mdfEvent{
-			address:       addr,
 			evType:        data[0],
 			syncType:      data[1],
 			syncBaseValue: int64(binary.LittleEndian.Uint64(data[16:24])),
