@@ -289,6 +289,10 @@ func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, err
 	if maxLine <= 0 {
 		maxLine = defaultMaxLineBytes
 	}
+	maxData := opts.Limits.MaxDataBytes
+	if maxData <= 0 {
+		maxData = defaultMaxDataBytes
+	}
 	maxDiag := opts.Limits.MaxDiagnostics
 	if maxDiag == 0 {
 		maxDiag = defaultMaxDiagnostics
@@ -298,6 +302,7 @@ func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, err
 		BaseTime:       opts.BaseTime,
 		Location:       opts.Location,
 		MaxLineBytes:   maxLine,
+		MaxDataBytes:   maxData,
 		MaxRecords:     opts.Limits.MaxRecords,
 		MaxDiagnostics: maxDiag,
 	})

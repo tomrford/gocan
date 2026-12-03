@@ -224,8 +224,15 @@ func TestReaderRealWorldCompatibilityAndDiagnostics(t *testing.T) {
 			t.Fatalf("MaxLineBytes err = %v, want ErrLimitExceeded", err)
 		}
 		many := "0.001 1 100 Rx d 1 aa\n0.002 1 100 Rx d 1 bb\n0.003 1 100 Rx d 1 cc\n"
-		if _, _, err := asc.Load(strings.NewReader(many), asc.ReadOptions{MaxRecords: 2}); !errors.Is(err, asc.ErrLimitExceeded) {
+		capLimit := gocan.NewCapture()
+		if _, err := asc.Read(strings.NewReader(many), capLimit.RecordWriter(), asc.ReadOptions{MaxRecords: 2}); !errors.Is(err, asc.ErrLimitExceeded) {
 			t.Fatalf("MaxRecords err = %v, want ErrLimitExceeded", err)
+		}
+		if capLimit.Len() != 2 {
+			t.Fatalf("MaxRecords flushed %d records, want 2", capLimit.Len())
+		}
+		if _, _, err := asc.Load(strings.NewReader(many), asc.ReadOptions{MaxDataBytes: 50}); !errors.Is(err, asc.ErrLimitExceeded) {
+			t.Fatalf("MaxDataBytes err = %v, want ErrLimitExceeded", err)
 		}
 		badLines := "0.001 1 100 Rx d 2 aa\n0.002 1 100 Rx d 2 bb\n0.003 1 100 Rx d 2 cc\n"
 		_, meta, err := asc.Load(strings.NewReader(badLines), asc.ReadOptions{MaxDiagnostics: 1})
@@ -270,9 +277,70 @@ func TestReaderRealWorldCompatibilityAndDiagnostics(t *testing.T) {
 		if !frames[0].Frame.Flags.Has(gocan.FrameRemote) || frames[0].Frame.Flags.Has(gocan.FrameFD) || frames[0].Frame.DLC != 4 {
 			t.Fatalf("expected classical remote frame from CANFD layout, got %+v", frames[0].Frame)
 		}
+		wantStart := time.Date(2026, time.April, 28, 10, 0, 0, 0, time.UTC)
+		if !meta.HasStartTime || !meta.StartTime.Equal(wantStart) {
+			t.Fatalf("multi-trigger Metadata.StartTime = (%v, %t), want first block (%v, true)", meta.StartTime, meta.HasStartTime, wantStart)
+		}
 		wantSecond := time.Date(2026, time.April, 28, 10, 0, 10, 200_000_000, time.UTC)
 		if !frames[1].Timestamp.Equal(wantSecond) {
 			t.Fatalf("second triggerblock timestamp = %v, want %v", frames[1].Timestamp, wantSecond)
+		}
+	})
+
+	t.Run("sorts_out_of_order_frames_chronologically", func(t *testing.T) {
+		// Merged multi-channel ASC with out-of-order timestamps (0, 20, 10, 10 ms)
+		// must emit monotonically while preserving file order for equal timestamps,
+		// and round-trip cleanly into asc.Writer.
+		input := strings.Join([]string{
+			"date Tue Apr 28 10:00:00.000 2026",
+			"base hex timestamps absolute",
+			"Begin Triggerblock Tue Apr 28 10:00:00.000 2026",
+			"0.000000 1 100 Rx d 8 00 00 00 00 00 00 00 00",
+			"0.020000 1 100 Rx d 8 14 00 00 00 00 00 00 00",
+			"0.010000 1 100 Rx d 8 0a 01 00 00 00 00 00 00",
+			"0.010000 1 100 Rx d 8 0a 02 00 00 00 00 00 00",
+			"End TriggerBlock",
+		}, "\n")
+
+		cap, meta, err := asc.Load(strings.NewReader(input), asc.ReadOptions{Location: time.UTC})
+		if err != nil {
+			t.Fatalf("asc.Load: %v", err)
+		}
+		wantStart := time.Date(2026, time.April, 28, 10, 0, 0, 0, time.UTC)
+		if !meta.HasStartTime || !meta.StartTime.Equal(wantStart) {
+			t.Fatalf("StartTime = (%v, %t), want (%v, true)", meta.StartTime, meta.HasStartTime, wantStart)
+		}
+		fSeq, _, _ := cap.Frames(gocan.Range{})
+		frames := slices.Collect(fSeq)
+		if len(frames) != 4 {
+			t.Fatalf("frames len = %d, want 4", len(frames))
+		}
+		want := []struct {
+			ms int64
+			b0 byte
+			b1 byte
+		}{
+			{0, 0x00, 0x00},
+			{10, 0x0a, 0x01},
+			{10, 0x0a, 0x02},
+			{20, 0x14, 0x00},
+		}
+		for i, w := range want {
+			gotMS := frames[i].Timestamp.Sub(wantStart).Milliseconds()
+			if gotMS != w.ms || frames[i].Frame.Data[0] != w.b0 || frames[i].Frame.Data[1] != w.b1 {
+				t.Fatalf("frame[%d] = (%dms, %02x %02x), want (%dms, %02x %02x)",
+					i, gotMS, frames[i].Frame.Data[0], frames[i].Frame.Data[1], w.ms, w.b0, w.b1)
+			}
+		}
+
+		// Must stream directly into asc.Writer without timestamp regression errors.
+		var out bytes.Buffer
+		w := asc.NewWriter(&out)
+		if _, err := cap.WriteRecords(gocan.Range{}, w); err != nil {
+			t.Fatalf("asc.Writer rejected sorted capture: %v", err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("asc.Writer Close: %v", err)
 		}
 	})
 }

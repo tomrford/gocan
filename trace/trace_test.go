@@ -396,6 +396,39 @@ func TestTraceLimitsAndUnsupportedFormat(t *testing.T) {
 	}); !errors.Is(err, sentinelErr) {
 		t.Fatalf("exact-limit probe err = %v, want %v", err, sentinelErr)
 	}
+
+	// Out-of-order ASC loaded via trace.Load must yield strictly monotonic DecodeSeries Times.
+	oooASC := strings.Join([]string{
+		"date Tue Apr 28 10:00:00.000 2026",
+		"base hex timestamps absolute",
+		"Begin Triggerblock Tue Apr 28 10:00:00.000 2026",
+		"0.000000 1 100 Rx d 4 00 00 c8 00",
+		"0.020000 1 100 Rx d 4 00 02 5e 01",
+		"0.010000 1 100 Rx d 4 00 01 2c 01",
+		"End TriggerBlock",
+	}, "\n")
+	oooCap, oooMeta, err := trace.Load(strings.NewReader(oooASC), "merged.asc", trace.Options{Location: time.UTC})
+	if err != nil {
+		t.Fatalf("trace.Load out-of-order ASC: %v", err)
+	}
+	db, err := dbc.Parse("bench.dbc", strings.NewReader(testDBC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packMsg, _ := db.MessageByName("PackStatus")
+	oooSeries, _, err := packMsg.DecodeSeries(oooCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "State", "CellA")
+	if err != nil {
+		t.Fatalf("DecodeSeries out-of-order ASC: %v", err)
+	}
+	t0 := oooMeta.StartTime
+	assertSeries(t, oooSeries[0], "State",
+		[]int64{t0.UnixNano(), t0.Add(10 * time.Millisecond).UnixNano(), t0.Add(20 * time.Millisecond).UnixNano()},
+		[]float64{0, 1, 2},
+	)
+	assertSeries(t, oooSeries[1], "CellA",
+		[]int64{t0.UnixNano(), t0.Add(10 * time.Millisecond).UnixNano(), t0.Add(20 * time.Millisecond).UnixNano()},
+		[]float64{10.0, 20.0, 25.0},
+	)
 }
 
 type afterBytesErrReader struct {

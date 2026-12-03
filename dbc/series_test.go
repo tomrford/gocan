@@ -165,7 +165,8 @@ BA_ "VFrameFormat" BO_ 514 14 ;
 		t.Fatalf("PaddedFD DecodeSeries = (%+v, %v), want [42]", paddedSeries, err)
 	}
 
-	// J1939 defined via ProtocolType (without explicit VFrameFormat) must reject CAN FD frames.
+	// J1939 defined via ProtocolType (without explicit VFrameFormat) must reject CAN FD frames,
+	// and an incompatible CAN FD Tx frame must not trigger DirectionAuto ambiguity against a classical Rx frame.
 	const j1939ProtoDBC = `VERSION ""
 NS_ :
 BS_:
@@ -183,11 +184,11 @@ BA_ "ProtocolType" "J1939" ;
 	jCap := gocan.NewCapture()
 	fdJ, _ := gocan.NewFrame(0x0CF00400, []byte{42, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended|gocan.FrameFD)
 	clJ, _ := gocan.NewFrame(0x0CF00400, []byte{99, 0, 0, 0, 0, 0, 0, 0}, gocan.FrameExtended)
-	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionReceive, Frame: fdJ})
+	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base, Direction: gocan.DirectionTransmit, Frame: fdJ})
 	_ = jCap.Append(gocan.FrameEvent{Bus: 1, Timestamp: base.Add(time.Millisecond), Direction: gocan.DirectionReceive, Frame: clJ})
 	jSeries, _, err := jMsg.DecodeSeries(jCap, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Speed")
 	if err != nil || !slices.Equal(jSeries[0].Values, []float64{99}) {
-		t.Fatalf("J1939 ProtocolType DecodeSeries = (%+v, %v), want [99] (FD frame skipped)", jSeries, err)
+		t.Fatalf("J1939 ProtocolType DecodeSeries = (%+v, %v), want [99] (incompatible FD Tx ignored)", jSeries, err)
 	}
 }
 

@@ -32,6 +32,12 @@ func Between(start, end Cursor) Range {
 	return Range{start: start, end: end, bounded: true}
 }
 
+// Start returns the exclusive lower bound of r (the zero Cursor for Range{}).
+func (r Range) Start() Cursor { return r.start }
+
+// End returns the inclusive upper bound of r and whether r is bounded.
+func (r Range) End() (Cursor, bool) { return r.end, r.bounded }
+
 type captureWindow struct {
 	sealed        []*captureChunk
 	singleSealed  *captureChunk

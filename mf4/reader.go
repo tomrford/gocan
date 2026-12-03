@@ -2,6 +2,7 @@ package mf4
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -644,20 +645,14 @@ func buildDGStreams(
 		if recSize > uint64(math.MaxInt) {
 			return nil, fmt.Errorf("%w: record size %d exceeds platform capacity", ErrInvalidFormat, recSize)
 		}
-		s := &sortedCGStream{
-			reader:  r,
-			cg:      cg,
-			plan:    plans[0],
-			data:    data,
-			recSize: int(recSize),
-		}
-		if err := s.advance(); err != nil {
+		stream, err := newSortedOrReorderedCGStream(r, br, cg, plans[0], data, int(recSize))
+		if err != nil {
 			return nil, err
 		}
-		if !s.hasNext {
+		if stream == nil {
 			return nil, nil
 		}
-		return []recordStream{s}, nil
+		return []recordStream{stream}, nil
 
 	case 1, 2, 4, 8:
 		byRecordID := make(map[uint64]int, len(dg.groups))
@@ -736,18 +731,11 @@ func buildDGStreams(
 			}
 			cg := &dg.groups[cgIdx]
 			recSize := int(uint64(cg.sampleSize) + uint64(cg.invalidationSize))
-			s := &indexedCGStream{
-				reader:  r,
-				cg:      cg,
-				plan:    plan,
-				data:    data,
-				offsets: offsetsByCG[cgIdx],
-				recSize: recSize,
-			}
-			if err := s.advance(); err != nil {
+			s, err := newIndexedOrReorderedCGStream(r, br, cg, plan, data, offsetsByCG[cgIdx], recSize)
+			if err != nil {
 				return nil, err
 			}
-			if s.hasNext {
+			if s != nil {
 				streams = append(streams, s)
 			}
 		}
@@ -756,6 +744,230 @@ func buildDGStreams(
 	default:
 		return nil, fmt.Errorf("%w: unsupported record ID size %d at DG offset %d", ErrInvalidFormat, dg.recordIDSize, dg.address)
 	}
+}
+
+type cgTimedOffset struct {
+	offset int
+	cycle  uint64
+	ts     int64
+}
+
+func (r *mf4Reader) peekRecordTimestamp(cg *mdfChannelGroup, plan *rawPlan, record []byte, cycleIdx uint64) (int64, bool) {
+	if uint64(cg.sampleSize) > uint64(len(record)) {
+		return 0, false
+	}
+	sample := record[:int(cg.sampleSize)]
+	if plan.time.channelType != 3 && !channelIsValid(record, cg, plan.time) {
+		return 0, false
+	}
+	var timeSec float64
+	var ok bool
+	if plan.time.channelType == 3 {
+		timeSec, ok = plan.time.conversion.apply(float64(cycleIdx))
+	} else {
+		timeSec, ok = decodePhysical(sample, plan.time)
+	}
+	if !ok {
+		return 0, false
+	}
+	offsetNs, ok := secondsToNs(timeSec)
+	if !ok {
+		return 0, false
+	}
+	tsNs := r.startTime.UnixNano()
+	if offsetNs > math.MaxInt64-tsNs {
+		return 0, false
+	}
+	return tsNs + offsetNs, true
+}
+
+func newSortedOrReorderedCGStream(
+	r *mf4Reader,
+	br *blockReader,
+	cg *mdfChannelGroup,
+	plan *rawPlan,
+	data []byte,
+	recSize int,
+) (recordStream, error) {
+	// Fast check: verify whether timestamps are already non-decreasing without allocating.
+	var prevTS int64
+	hasPrev := false
+	outOfOrder := false
+	var count uint64
+	for pos := 0; len(data)-pos >= recSize; pos += recSize {
+		if cg.cycles > 0 && count >= cg.cycles {
+			break
+		}
+		if ts, ok := r.peekRecordTimestamp(cg, plan, data[pos:pos+recSize], count); ok {
+			if hasPrev && ts < prevTS {
+				outOfOrder = true
+				break
+			}
+			prevTS = ts
+			hasPrev = true
+		}
+		count++
+	}
+	if !outOfOrder {
+		s := &sortedCGStream{
+			reader:  r,
+			cg:      cg,
+			plan:    plan,
+			data:    data,
+			recSize: recSize,
+		}
+		if err := s.advance(); err != nil {
+			return nil, err
+		}
+		if !s.hasNext {
+			return nil, nil
+		}
+		return s, nil
+	}
+
+	// Out-of-order records within a single CG: collect timed offsets and stable-sort.
+	var entries []cgTimedOffset
+	var cycle uint64
+	pos := 0
+	for ; len(data)-pos >= recSize; pos += recSize {
+		if cg.cycles > 0 && cycle >= cg.cycles {
+			break
+		}
+		if err := br.chargeBudget(24); err != nil {
+			return nil, err
+		}
+		ts, ok := r.peekRecordTimestamp(cg, plan, data[pos:pos+recSize], cycle)
+		if !ok {
+			ts = math.MaxInt64
+		}
+		entries = append(entries, cgTimedOffset{offset: pos, cycle: cycle, ts: ts})
+		cycle++
+	}
+	if pos < len(data) && (cg.cycles == 0 || cycle < cg.cycles) {
+		r.addDiagnostic(int64(cg.address), "truncated record in group %q at data offset %d", cg.name, pos)
+	}
+	slices.SortStableFunc(entries, func(a, b cgTimedOffset) int {
+		return cmp.Compare(a.ts, b.ts)
+	})
+	s := &reorderedCGStream{
+		reader:  r,
+		cg:      cg,
+		plan:    plan,
+		data:    data,
+		entries: entries,
+		recSize: recSize,
+	}
+	if err := s.advance(); err != nil {
+		return nil, err
+	}
+	if !s.hasNext {
+		return nil, nil
+	}
+	return s, nil
+}
+
+func newIndexedOrReorderedCGStream(
+	r *mf4Reader,
+	br *blockReader,
+	cg *mdfChannelGroup,
+	plan *rawPlan,
+	data []byte,
+	offsets []int,
+	recSize int,
+) (recordStream, error) {
+	var prevTS int64
+	hasPrev := false
+	outOfOrder := false
+	for i, off := range offsets {
+		if ts, ok := r.peekRecordTimestamp(cg, plan, data[off:off+recSize], uint64(i)); ok {
+			if hasPrev && ts < prevTS {
+				outOfOrder = true
+				break
+			}
+			prevTS = ts
+			hasPrev = true
+		}
+	}
+	if !outOfOrder {
+		s := &indexedCGStream{
+			reader:  r,
+			cg:      cg,
+			plan:    plan,
+			data:    data,
+			offsets: offsets,
+			recSize: recSize,
+		}
+		if err := s.advance(); err != nil {
+			return nil, err
+		}
+		if !s.hasNext {
+			return nil, nil
+		}
+		return s, nil
+	}
+
+	if err := br.chargeBudget(uint64(len(offsets)) * 24); err != nil {
+		return nil, err
+	}
+	entries := make([]cgTimedOffset, len(offsets))
+	for i, off := range offsets {
+		ts, ok := r.peekRecordTimestamp(cg, plan, data[off:off+recSize], uint64(i))
+		if !ok {
+			ts = math.MaxInt64
+		}
+		entries[i] = cgTimedOffset{offset: off, cycle: uint64(i), ts: ts}
+	}
+	slices.SortStableFunc(entries, func(a, b cgTimedOffset) int {
+		return cmp.Compare(a.ts, b.ts)
+	})
+	s := &reorderedCGStream{
+		reader:  r,
+		cg:      cg,
+		plan:    plan,
+		data:    data,
+		entries: entries,
+		recSize: recSize,
+	}
+	if err := s.advance(); err != nil {
+		return nil, err
+	}
+	if !s.hasNext {
+		return nil, nil
+	}
+	return s, nil
+}
+
+type reorderedCGStream struct {
+	reader  *mf4Reader
+	cg      *mdfChannelGroup
+	plan    *rawPlan
+	data    []byte
+	entries []cgTimedOffset
+	recSize int
+	idx     int
+	hasNext bool
+	cur     emittedRecord
+}
+
+func (s *reorderedCGStream) valid() bool            { return s.hasNext }
+func (s *reorderedCGStream) peekTimestamp() int64   { return s.cur.ts }
+func (s *reorderedCGStream) current() emittedRecord { return s.cur }
+
+func (s *reorderedCGStream) advance() error {
+	s.hasNext = false
+	for s.idx < len(s.entries) {
+		e := s.entries[s.idx]
+		s.idx++
+		record := s.data[e.offset : e.offset+s.recSize]
+		rec, ok := s.reader.decodeRecord(s.cg, s.plan, record, e.cycle)
+		if !ok {
+			continue
+		}
+		s.cur = rec
+		s.hasNext = true
+		return nil
+	}
+	return nil
 }
 
 type sortedCGStream struct {

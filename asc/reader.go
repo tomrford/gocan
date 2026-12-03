@@ -3,6 +3,7 @@ package asc
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,9 @@ import (
 
 const (
 	defaultMaxLineBytes   = 64 << 10
+	defaultMaxDataBytes   = 512 << 20
 	defaultMaxDiagnostics = 1024
+	stagedRecordBytes     = 32
 )
 
 // ErrLimitExceeded indicates that an ASC input exceeded a configured ReadOptions limit.
@@ -39,6 +42,9 @@ type ReadOptions struct {
 	Location *time.Location
 	// MaxLineBytes bounds the length of any single line. Zero defaults to 64 KiB.
 	MaxLineBytes int
+	// MaxDataBytes bounds total staged record and payload bytes buffered while
+	// ensuring chronological output. Zero defaults to 512 MiB.
+	MaxDataBytes int64
 	// MaxRecords bounds total emitted frames and events. Zero means unlimited.
 	MaxRecords int64
 	// MaxDiagnostics bounds retained Diagnostic entries. Zero defaults to 1024;
@@ -71,7 +77,8 @@ func Load(input io.Reader, opts ReadOptions) (*gocan.Capture, Metadata, error) {
 	return capture, meta, nil
 }
 
-// Read streams frames and events from an ASC trace into dst.
+// Read streams frames and events from an ASC trace into dst in monotonically
+// non-decreasing timestamp order (preserving file order for equal timestamps).
 //
 // Malformed frame lines are skipped and recorded as Diagnostics rather than
 // failing the stream. Writer errors, I/O errors, malformed base directives,
@@ -100,6 +107,10 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 	if maxLine <= 0 {
 		maxLine = defaultMaxLineBytes
 	}
+	maxData := opts.MaxDataBytes
+	if maxData <= 0 {
+		maxData = defaultMaxDataBytes
+	}
 	maxDiag := opts.MaxDiagnostics
 	if maxDiag == 0 {
 		maxDiag = defaultMaxDiagnostics
@@ -111,9 +122,11 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 		dst:             dst,
 		location:        loc,
 		baseTime:        baseTime,
-		startTime:       baseTime,
+		fileStart:       baseTime,
+		blockStart:      baseTime,
 		radix:           16,
 		relative:        false,
+		maxDataBytes:    maxData,
 		maxRecords:      opts.MaxRecords,
 		maxDiagnostics:  maxDiag,
 		buses:           make(map[gocan.BusID]struct{}),
@@ -123,11 +136,13 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 	br := bufio.NewReaderSize(input, min(maxLine, 64<<10))
 	var lineBuf []byte
 	lineNum := 0
+	var readErr error
 
 	for {
 		line, eof, err := readBoundedLine(br, &lineBuf, maxLine)
 		if err != nil {
-			return state.metadata(), err
+			readErr = err
+			break
 		}
 		if len(line) == 0 && eof {
 			break
@@ -139,7 +154,8 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 		line = trimASCIIWhitespace(line)
 		if len(line) > 0 {
 			if err := state.processLine(lineNum, line); err != nil {
-				return state.metadata(), err
+				readErr = err
+				break
 			}
 		}
 		if eof {
@@ -147,20 +163,59 @@ func Read(input io.Reader, dst gocan.RecordWriter, opts ReadOptions) (Metadata, 
 		}
 	}
 
+	// On MaxRecords, flush the records admitted up to the limit before returning
+	// ErrLimitExceeded so dst receives the accepted prefix consistently.
+	if readErr != nil {
+		if errors.Is(readErr, ErrLimitExceeded) && state.maxRecords > 0 && state.records >= state.maxRecords {
+			if ferr := state.flush(); ferr != nil {
+				return state.metadata(), ferr
+			}
+		}
+		return state.metadata(), readErr
+	}
+
+	if err := state.flush(); err != nil {
+		return state.metadata(), err
+	}
 	return state.metadata(), nil
 }
 
+type stagedRecord struct {
+	timestamp     int64
+	payloadOffset int
+	id            uint32
+	bus           gocan.BusID
+	payloadLen    uint8
+	dlc           uint8
+	flags         gocan.FrameFlags
+	direction     gocan.Direction
+	eventKind     gocan.EventKind
+	ctrlState     gocan.ControllerState
+	txErr         uint8
+	rxErr         uint8
+	countsKnown   bool
+}
+
 type ascReader struct {
-	dst        gocan.RecordWriter
-	location   *time.Location
-	baseTime   time.Time
-	startTime  time.Time
-	hasStart   bool
-	radix      int
-	relative   bool
-	relOffset  int64
-	records    int64
-	maxRecords int64
+	dst          gocan.RecordWriter
+	location     *time.Location
+	baseTime     time.Time
+	fileStart    time.Time
+	blockStart   time.Time
+	hasStart     bool
+	radix        int
+	relative     bool
+	relOffset    int64
+	records      int64
+	maxRecords   int64
+	stagedBytes  int64
+	maxDataBytes int64
+
+	staged     []stagedRecord
+	payloads   []byte
+	hasLastTS  bool
+	lastTS     int64
+	outOfOrder bool
 
 	buses           map[gocan.BusID]struct{}
 	mappedZeroBusOK bool
@@ -177,7 +232,7 @@ func (r *ascReader) metadata() Metadata {
 	}
 	slices.Sort(buses)
 	return Metadata{
-		StartTime:          r.startTime,
+		StartTime:          r.fileStart,
 		HasStartTime:       r.hasStart,
 		Buses:              buses,
 		Diagnostics:        r.diagnostics,
@@ -196,33 +251,113 @@ func (r *ascReader) addDiagnostic(line int, format string, args ...any) {
 	}
 }
 
-func (r *ascReader) checkRecordLimit() error {
+func (r *ascReader) checkRecordLimit(payloadLen int) error {
 	if r.maxRecords > 0 && r.records >= r.maxRecords {
 		return fmt.Errorf("%w: record count exceeds %d", ErrLimitExceeded, r.maxRecords)
 	}
+	need := int64(stagedRecordBytes + payloadLen)
+	if need > r.maxDataBytes-r.stagedBytes {
+		return fmt.Errorf("%w: staged data exceeds %d bytes", ErrLimitExceeded, r.maxDataBytes)
+	}
 	r.records++
+	r.stagedBytes += need
 	return nil
 }
 
+func (r *ascReader) noteTimestamp(ts int64) {
+	if r.hasLastTS && ts < r.lastTS {
+		r.outOfOrder = true
+	}
+	r.hasLastTS = true
+	r.lastTS = ts
+}
+
 func (r *ascReader) emitFrame(event gocan.FrameEvent) error {
-	if err := r.checkRecordLimit(); err != nil {
+	dataLen := event.Frame.DataLength()
+	if err := r.checkRecordLimit(dataLen); err != nil {
 		return err
 	}
-	if err := r.dst.WriteFrame(event); err != nil {
-		return err
+	ts := event.Timestamp.UnixNano()
+	r.noteTimestamp(ts)
+	offset := len(r.payloads)
+	if dataLen > 0 {
+		r.payloads = append(r.payloads, event.Frame.Data[:dataLen]...)
 	}
-	r.buses[event.Bus] = struct{}{}
+	r.staged = append(r.staged, stagedRecord{
+		timestamp:     ts,
+		payloadOffset: offset,
+		id:            event.Frame.ID,
+		bus:           event.Bus,
+		payloadLen:    uint8(dataLen),
+		dlc:           event.Frame.DLC,
+		flags:         event.Frame.Flags,
+		direction:     event.Direction,
+	})
 	return nil
 }
 
 func (r *ascReader) emitEvent(event gocan.Event) error {
-	if err := r.checkRecordLimit(); err != nil {
+	if err := r.checkRecordLimit(0); err != nil {
 		return err
 	}
-	if err := r.dst.WriteEvent(event); err != nil {
-		return err
+	ts := event.Timestamp.UnixNano()
+	r.noteTimestamp(ts)
+	r.staged = append(r.staged, stagedRecord{
+		timestamp:   ts,
+		bus:         event.Bus,
+		eventKind:   event.Kind,
+		ctrlState:   event.ControllerState,
+		txErr:       event.TXErrorCount,
+		rxErr:       event.RXErrorCount,
+		countsKnown: event.ErrorCountsKnown,
+	})
+	return nil
+}
+
+func (r *ascReader) flush() error {
+	if r.outOfOrder {
+		slices.SortStableFunc(r.staged, func(a, b stagedRecord) int {
+			return cmp.Compare(a.timestamp, b.timestamp)
+		})
 	}
-	r.buses[event.Bus] = struct{}{}
+	for i := range r.staged {
+		rec := &r.staged[i]
+		ts := time.Unix(0, rec.timestamp).UTC()
+		if rec.eventKind != 0 {
+			ev := gocan.Event{
+				Bus:              rec.bus,
+				Timestamp:        ts,
+				Kind:             rec.eventKind,
+				ControllerState:  rec.ctrlState,
+				TXErrorCount:     rec.txErr,
+				RXErrorCount:     rec.rxErr,
+				ErrorCountsKnown: rec.countsKnown,
+			}
+			if err := r.dst.WriteEvent(ev); err != nil {
+				return err
+			}
+			r.buses[ev.Bus] = struct{}{}
+			continue
+		}
+		frame := gocan.Frame{
+			ID:    rec.id,
+			DLC:   rec.dlc,
+			Flags: rec.flags,
+		}
+		if rec.payloadLen > 0 {
+			copy(frame.Data[:], r.payloads[rec.payloadOffset:rec.payloadOffset+int(rec.payloadLen)])
+		}
+		fe := gocan.FrameEvent{
+			Bus:       rec.bus,
+			Timestamp: ts,
+			Direction: rec.direction,
+			Frame:     frame,
+		}
+		if err := r.dst.WriteFrame(fe); err != nil {
+			return err
+		}
+		r.buses[fe.Bus] = struct{}{}
+	}
 	return nil
 }
 
@@ -238,7 +373,9 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 	if rest, ok := stripPrefixASCII(line, "date "); ok {
 		if !r.hasStart {
 			if parsed, err := parseVectorDate(string(rest), r.location); err == nil {
-				r.startTime = parsed.UTC()
+				utc := parsed.UTC()
+				r.fileStart = utc
+				r.blockStart = utc
 				r.hasStart = true
 			} else {
 				r.addDiagnostic(lineNum, "unrecognized header date")
@@ -247,12 +384,19 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 		return nil
 	}
 	if hasPrefixFoldASCII(line, "Begin Triggerblock") {
-		// Each trigger block restarts relative timestamps from zero.
+		// Each trigger block restarts relative timestamps from zero and may
+		// carry its own block start date. A trigger block date before any
+		// records sets Metadata.StartTime; later blocks update blockStart
+		// without shifting Metadata.StartTime forward.
 		r.relOffset = 0
 		if rest, ok := stripPrefixFoldASCII(line, "Begin Triggerblock "); ok {
 			if parsed, err := parseVectorDate(string(rest), r.location); err == nil {
-				r.startTime = parsed.UTC()
-				r.hasStart = true
+				utc := parsed.UTC()
+				r.blockStart = utc
+				if len(r.staged) == 0 || (r.hasStart && utc.Before(r.fileStart)) {
+					r.fileStart = utc
+					r.hasStart = true
+				}
 			}
 		}
 		return nil
@@ -287,7 +431,7 @@ func (r *ascReader) processLine(lineNum int, line []byte) error {
 		offsetNs = r.relOffset
 	}
 
-	ts, ok := addTimeOffset(r.startTime, offsetNs)
+	ts, ok := addTimeOffset(r.blockStart, offsetNs)
 	if !ok {
 		r.addDiagnostic(lineNum, "timestamp outside nanosecond Unix range")
 		return nil

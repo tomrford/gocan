@@ -400,8 +400,9 @@ func buildSyntheticSiblingVLSDMF4(t *testing.T) []byte {
 		dt.WriteByte(1)
 		dt.Write(rec)
 	}
-	writeCANRec(0.010, 0, 0)
+	// Emit 0.015s before 0.010s inside the same CG to verify per-CG chronological sorting.
 	writeCANRec(0.015, 8, 0)
+	writeCANRec(0.010, 0, 0)
 	writeCANRec(0.020, 0, 1)
 
 	dtAddr := writeBlock("##DT", nil, dt.Bytes())
