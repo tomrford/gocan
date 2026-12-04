@@ -1,9 +1,12 @@
 package gocan
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -173,12 +176,14 @@ func (record captureRecord) eventData() eventRecordData {
 }
 
 type captureChunk struct {
-	sequence    uint32
-	keys        []FrameKey
-	keyStates   map[FrameKey]captureKeyState
-	eventStates map[BusID]captureIndexState
-	records     []captureRecord
-	payload     []byte
+	sequence     uint32
+	keys         []FrameKey
+	keyStates    map[FrameKey]captureKeyState
+	eventStates  map[BusID]captureIndexState
+	records      []captureRecord
+	payload      []byte
+	minTimestamp int64
+	maxTimestamp int64
 }
 
 type captureIndexState struct {
@@ -528,6 +533,7 @@ func (capture *Capture) appendFrame(event FrameEvent, live bool) error {
 			flags:         event.Frame.Flags,
 		},
 	))
+	chunk.updateBounds(recordIndex, timestamp)
 	keyState.lastRecord = recordIndex
 	keyState.count++
 	chunk.keyStates[key] = keyState
@@ -600,6 +606,7 @@ func (capture *Capture) appendEvent(event Event, live bool) error {
 			errorCountsKnown: event.ErrorCountsKnown,
 		},
 	))
+	chunk.updateBounds(recordIndex, timestamp)
 	eventState.lastRecord = recordIndex
 	eventState.count++
 	chunk.eventStates[event.Bus] = eventState
@@ -889,6 +896,96 @@ func (capture *Capture) removeWaiter(key FrameKey, waiter *captureWaiter) {
 	if waiter.count == 0 {
 		delete(capture.waiters, key)
 	}
+}
+
+func (chunk *captureChunk) updateBounds(recordIndex uint32, timestamp int64) {
+	if recordIndex == 0 {
+		chunk.minTimestamp = timestamp
+		chunk.maxTimestamp = timestamp
+		return
+	}
+	chunk.minTimestamp = min(chunk.minTimestamp, timestamp)
+	chunk.maxTimestamp = max(chunk.maxTimestamp, timestamp)
+}
+
+// Keys returns every distinct FrameKey with at least one retained frame in the
+// capture, sorted by bus, identifier, extended flag, and direction.
+func (capture *Capture) Keys() []FrameKey {
+	capture.mu.RLock()
+	chunks := capture.chunks
+	activeKeys := capture.active.keys
+	capture.mu.RUnlock()
+
+	seen := make(map[FrameKey]struct{}, len(activeKeys))
+	for _, chunk := range chunks[:len(chunks)-1] {
+		for _, key := range chunk.keys {
+			seen[key] = struct{}{}
+		}
+	}
+	for _, key := range activeKeys {
+		seen[key] = struct{}{}
+	}
+	return slices.SortedFunc(maps.Keys(seen), func(a, b FrameKey) int {
+		extended := 0
+		if a.Extended != b.Extended {
+			extended = -1
+			if a.Extended {
+				extended = 1
+			}
+		}
+		return cmp.Or(cmp.Compare(a.Bus, b.Bus), cmp.Compare(a.ID, b.ID), extended, cmp.Compare(a.Direction, b.Direction))
+	})
+}
+
+// TimeBounds returns the earliest and latest timestamps across all retained
+// frames and events in the capture. An empty capture returns zero times and
+// false.
+func (capture *Capture) TimeBounds() (earliest, latest time.Time, ok bool) {
+	capture.mu.RLock()
+	defer capture.mu.RUnlock()
+
+	var minTS, maxTS int64
+	for _, chunk := range capture.chunks {
+		if len(chunk.records) == 0 {
+			continue
+		}
+		if !ok {
+			minTS = chunk.minTimestamp
+			maxTS = chunk.maxTimestamp
+			ok = true
+			continue
+		}
+		minTS = min(minTS, chunk.minTimestamp)
+		maxTS = max(maxTS, chunk.maxTimestamp)
+	}
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	return time.Unix(0, minTS).UTC(), time.Unix(0, maxTS).UTC(), true
+}
+
+// RecordWriter returns a RecordWriter that appends frames and events into
+// capture via Append and AppendEvent.
+func (capture *Capture) RecordWriter() RecordWriter {
+	return captureRecordWriter{capture: capture}
+}
+
+type captureRecordWriter struct {
+	capture *Capture
+}
+
+func (writer captureRecordWriter) WriteFrame(event FrameEvent) error {
+	if writer.capture == nil {
+		return errors.New("gocan: capture is nil")
+	}
+	return writer.capture.Append(event)
+}
+
+func (writer captureRecordWriter) WriteEvent(event Event) error {
+	if writer.capture == nil {
+		return errors.New("gocan: capture is nil")
+	}
+	return writer.capture.AppendEvent(event)
 }
 
 // Len returns the number of frame and event records the capture retains, which

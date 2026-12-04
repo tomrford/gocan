@@ -1,4 +1,4 @@
-// Package asc writes Vector ASCII CAN trace files.
+// Package asc reads and writes Vector ASCII CAN trace files.
 package asc
 
 import (

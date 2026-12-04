@@ -1,4 +1,4 @@
-// Package mf4 records raw CAN/CAN FD bus events in MDF 4.10 files.
+// Package mf4 reads and writes raw CAN/CAN FD bus events in MDF 4.10 files.
 //
 // The bus structures and attachment links follow ASAM MDF 4.10 Bus Logging,
 // matching python-can and asammdf conventions.
