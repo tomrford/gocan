@@ -100,7 +100,7 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 	binary.LittleEndian.PutUint16(p1[2:], uint16(neg))
 	appendFrame(1, 10*time.Millisecond, gocan.DirectionReceive, 0x100, 0, p1)
 
-	// SharedDiag (0x300, both Rx and Tx -> DirectionAuto must return ErrAmbiguousDirection).
+	// SharedDiag (0x300, both Rx and Tx -> zero Direction merges both; explicit Rx/Tx filter).
 	appendFrame(1, 12*time.Millisecond, gocan.DirectionTransmit, 0x300, 0, []byte{1, 0})
 	appendFrame(1, 15*time.Millisecond, gocan.DirectionReceive, 0x300, 0, []byte{2, 0})
 
@@ -246,7 +246,7 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 				t.Fatalf("Label(2) = (%q, %t), want (Active, true)", lbl, ok)
 			}
 
-			// 2. Tx-only ControlCmd decoded cleanly with DirectionAuto!
+			// 2. Tx-only ControlCmd decoded cleanly with zero Direction.
 			ctrlMsg, _ := activeDB.MessageByName("ControlCmd")
 			ctrlSeries, _, err := ctrlMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Target")
 			if err != nil {
@@ -257,18 +257,9 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 				[]float64{1000},
 			)
 
-			// 3. SharedDiag (both Rx and Tx): Auto errors, explicit Rx/Tx/Both work!
+			// 3. SharedDiag (both Rx and Tx): zero Direction merges both; explicit Rx/Tx filter.
 			diagMsg, _ := activeDB.MessageByName("SharedDiag")
-			if _, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Counter"); !errors.Is(err, dbc.ErrAmbiguousDirection) {
-				t.Fatalf("SharedDiag DirectionAuto err = %v, want ErrAmbiguousDirection", err)
-			}
-			rxDiag, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1, Direction: dbc.DirectionReceive}, "Counter")
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertSeries(t, rxDiag[0], "Counter", []int64{start.Add(15 * time.Millisecond).UnixNano()}, []float64{2})
-
-			bothDiag, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1, Direction: dbc.DirectionBoth}, "Counter")
+			bothDiag, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1}, "Counter")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -276,6 +267,16 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 				[]int64{start.Add(12 * time.Millisecond).UnixNano(), start.Add(15 * time.Millisecond).UnixNano()},
 				[]float64{1, 2},
 			)
+			rxDiag, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1, Direction: gocan.DirectionReceive}, "Counter")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSeries(t, rxDiag[0], "Counter", []int64{start.Add(15 * time.Millisecond).UnixNano()}, []float64{2})
+			txDiag, _, err := diagMsg.DecodeSeries(tc.capture, gocan.Range{}, dbc.SeriesOptions{Bus: 1, Direction: gocan.DirectionTransmit}, "Counter")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSeries(t, txDiag[0], "Counter", []int64{start.Add(12 * time.Millisecond).UnixNano()}, []float64{1})
 
 			// 4. J1939 PGN across two source addresses + >8B TP rejection.
 			eec1, _ := activeDB.MessageByName("EEC1")
@@ -306,7 +307,7 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			tail, _, err := packMsg.DecodeSeries(tc.capture, gocan.Since(cursor), dbc.SeriesOptions{Bus: 1, Direction: dbc.DirectionReceive}, "CellA")
+			tail, _, err := packMsg.DecodeSeries(tc.capture, gocan.Since(cursor), dbc.SeriesOptions{Bus: 1, Direction: gocan.DirectionReceive}, "CellA")
 			if err != nil {
 				t.Fatalf("DecodeSeries incremental tail: %v", err)
 			}
