@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ODX MODEL-VERSION="2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <DIAG-LAYER-CONTAINER ID="dlc_protocol">
+    <SHORT-NAME>ProtocolContainer</SHORT-NAME>
+    <PROTOCOLS>
+      <PROTOCOL ID="proto_uds_can">
+        <SHORT-NAME>UDS_CAN</SHORT-NAME>
+        <LONG-NAME>UDS over CAN FD</LONG-NAME>
+        <COMPARAM-REFS>
+          <COMPARAM-REF ID-REF="cp_baudrate" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>500000</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_fd_baudrate" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>2000000</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_fd_txdl" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>CANFD_TX_DL=64</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_func_req_id" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>0x7DF</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_p2_max" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>50000</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_p2_star" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>5000000</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_s3_client" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <SIMPLE-VALUE>4000000</SIMPLE-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+          <COMPARAM-REF ID-REF="cp_unique_resp_table" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <COMPLEX-VALUE>
+              <SIMPLE-VALUE>normal segmented 11-bit transmit with FC</SIMPLE-VALUE>
+              <SIMPLE-VALUE>2016</SIMPLE-VALUE>
+              <SIMPLE-VALUE>2024</SIMPLE-VALUE>
+            </COMPLEX-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+        </COMPARAM-REFS>
+        <COMPARAM-SPEC-REF ID-REF="cs_uds_can" DOCREF="UDS_CAN_Spec" DOCTYPE="COMPARAM-SPEC"/>
+        <PROT-STACK-SNREF SHORT-NAME="UDS_CAN_Stack"/>
+      </PROTOCOL>
+    </PROTOCOLS>
+  </DIAG-LAYER-CONTAINER>
+</ODX>

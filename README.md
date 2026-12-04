@@ -2,7 +2,7 @@
 
 `gocan` is a Go module for communicating with automotive CAN and CAN FD
 networks. It provides one stack from hardware access and raw capture through
-ISO-TP and UDS, with semantic codecs for DBC and CANdela diagnostic data.
+ISO-TP and UDS, with semantic codecs for DBC, CANdela, and ODX/PDX diagnostic data.
 
 ## Install
 
@@ -86,6 +86,7 @@ func main() {
 | [`uds`](https://pkg.go.dev/github.com/tomrford/gocan/uds) | Raw exchanges and typed Unified Diagnostic Services operations |
 | [`xcp`](https://pkg.go.dev/github.com/tomrford/gocan/xcp) | Sequential XCP-on-CAN/CAN FD sessions and raw byte-addressed memory reads |
 | [`cdd`](https://pkg.go.dev/github.com/tomrford/gocan/cdd) | CANdela ECU/variant selection, diagnostic service catalogs and metadata, and data-record codecs |
+| [`odx`](https://pkg.go.dev/github.com/tomrford/gocan/odx) | ASAM ODX/PDX loading, layer inheritance, communication parameters, diagnostic catalogs, and PDU/record codecs |
 
 ## Driver support
 

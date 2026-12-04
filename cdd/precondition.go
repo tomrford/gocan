@@ -59,7 +59,7 @@ func (resolver *resolver) resolveStateList(condition *Precondition) error {
 }
 
 func attributeValue(node *element, name string) *string {
-	value, present := node.lookup(name)
+	value, present := node.Lookup(name)
 	if !present {
 		return nil
 	}

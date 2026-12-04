@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ODX MODEL-VERSION="2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <DIAG-LAYER-CONTAINER ID="dlc_variants">
+    <SHORT-NAME>VariantContainer</SHORT-NAME>
+    <ECU-VARIANTS>
+      <ECU-VARIANT ID="ev_hv">
+        <SHORT-NAME>Inverter_HV</SHORT-NAME>
+        <LONG-NAME>800V Traction Inverter</LONG-NAME>
+        <PARENT-REFS>
+          <PARENT-REF xsi:type="BASE-VARIANT-REF" ID-REF="bv_inverter" DOCREF="InverterContainer" DOCTYPE="CONTAINER"/>
+          <PARENT-REF xsi:type="ECU-SHARED-DATA-REF" ID-REF="esd_shared" DOCREF="InverterContainer" DOCTYPE="CONTAINER"/>
+        </PARENT-REFS>
+      </ECU-VARIANT>
+
+      <ECU-VARIANT ID="ev_lv">
+        <SHORT-NAME>Inverter_LV</SHORT-NAME>
+        <LONG-NAME>48V Auxiliary Inverter</LONG-NAME>
+        <COMPARAM-REFS>
+          <COMPARAM-REF ID-REF="cp_unique_resp_table" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET">
+            <COMPLEX-VALUE>
+              <SIMPLE-VALUE>normal segmented 11-bit transmit with FC</SIMPLE-VALUE>
+              <SIMPLE-VALUE>2017</SIMPLE-VALUE>
+              <SIMPLE-VALUE>2025</SIMPLE-VALUE>
+            </COMPLEX-VALUE>
+            <PROTOCOL-SNREF SHORT-NAME="UDS_CAN"/>
+          </COMPARAM-REF>
+        </COMPARAM-REFS>
+        <PARENT-REFS>
+          <PARENT-REF xsi:type="BASE-VARIANT-REF" ID-REF="bv_inverter" DOCREF="InverterContainer" DOCTYPE="CONTAINER">
+            <NOT-INHERITED-DIAG-COMMS>
+              <NOT-INHERITED-DIAG-COMM>
+                <DIAG-COMM-SNREF SHORT-NAME="HV_Discharge"/>
+              </NOT-INHERITED-DIAG-COMM>
+            </NOT-INHERITED-DIAG-COMMS>
+          </PARENT-REF>
+        </PARENT-REFS>
+      </ECU-VARIANT>
+    </ECU-VARIANTS>
+  </DIAG-LAYER-CONTAINER>
+</ODX>

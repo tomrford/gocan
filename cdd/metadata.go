@@ -61,29 +61,23 @@ func (metadata Metadata) DisplayName(languages ...string) string {
 
 func sourceIdentity(node *element) SourceIdentity {
 	return SourceIdentity{
-		ID: node.attr("id"), OID: node.attr("oid"),
-		TemplateOID: node.attr("temploid"), Qualifier: node.childText("QUAL"),
+		ID: node.Attr("id"), OID: node.Attr("oid"),
+		TemplateOID: node.Attr("temploid"), Qualifier: node.ChildText("QUAL"),
 	}
 }
 
 func metadata(node *element) Metadata {
 	return Metadata{
 		Source:       sourceIdentity(node),
-		Names:        localizedText(node.child("NAME")),
-		Descriptions: localizedText(node.child("DESC")),
+		Names:        localizedText(node.Child("NAME")),
+		Descriptions: localizedText(node.Child("DESC")),
 	}
 }
 
 func localizedText(node *element) LocalizedText {
 	var result LocalizedText
-	for _, translation := range node.childrenNamed("TUV") {
-		var paragraphs []string
-		for _, paragraph := range strings.Split(translation.text.String(), "\n\n") {
-			if text := strings.Join(strings.Fields(paragraph), " "); text != "" {
-				paragraphs = append(paragraphs, text)
-			}
-		}
-		result = append(result, Translation{Language: translation.attr("lang"), Text: strings.Join(paragraphs, "\n\n")})
+	for _, translation := range node.ChildrenNamed("TUV") {
+		result = append(result, Translation{Language: translation.Attr("lang"), Text: translation.RichText()})
 	}
 	return result
 }

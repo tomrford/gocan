@@ -15,21 +15,21 @@ func (resolver *resolver) resolveRecord(name string, instance, classTemplate *el
 	if err != nil {
 		return nil, err
 	}
-	if _, err := resolver.reference(dataProxy.attr("id"), "SHPROXY"); err != nil {
+	if _, err := resolver.reference(dataProxy.Attr("id"), "SHPROXY"); err != nil {
 		return nil, err
 	}
 	var selected *element
-	for _, container := range instance.childrenNamed("SIMPLECOMPCONT") {
-		if container.attr("shproxyref") != dataProxy.attr("id") {
+	for _, container := range instance.ChildrenNamed("SIMPLECOMPCONT") {
+		if container.Attr("shproxyref") != dataProxy.Attr("id") {
 			continue
 		}
 		if selected != nil {
-			return nil, sourceError(resolver.name, invalidf("multiple component containers for data proxy %q", dataProxy.attr("id")))
+			return nil, sourceError(resolver.name, invalidf("multiple component containers for data proxy %q", dataProxy.Attr("id")))
 		}
 		selected = container
 	}
 	if selected == nil {
-		return nil, sourceError(resolver.name, invalidf("instance has no component container for data proxy %q", dataProxy.attr("id")))
+		return nil, sourceError(resolver.name, invalidf("instance has no component container for data proxy %q", dataProxy.Attr("id")))
 	}
 	fields, bitLength, maxBitLength, err := resolver.resolveFields(selected)
 	if err != nil {
@@ -50,23 +50,23 @@ func (resolver *resolver) resolveRecord(name string, instance, classTemplate *el
 // response components it references instead.
 func (resolver *resolver) dataProxy(classTemplate *element, componentID string) (*element, error) {
 	var matched *element
-	for _, proxy := range classTemplate.childrenNamed("SHPROXY") {
-		if proxy.attr("dest") != "data" || proxy.attr("id") == "" {
+	for _, proxy := range classTemplate.ChildrenNamed("SHPROXY") {
+		if proxy.Attr("dest") != "data" || proxy.Attr("id") == "" {
 			continue
 		}
-		for _, reference := range proxy.childrenNamed("PROXYCOMPREF") {
-			if reference.attr("idref") != componentID {
+		for _, reference := range proxy.ChildrenNamed("PROXYCOMPREF") {
+			if reference.Attr("idref") != componentID {
 				continue
 			}
 			if matched != nil {
-				return nil, sourceError(resolver.name, invalidf("DCLTMPL %q has more than one data proxy", classTemplate.attr("id")))
+				return nil, sourceError(resolver.name, invalidf("DCLTMPL %q has more than one data proxy", classTemplate.Attr("id")))
 			}
 			matched = proxy
 			break
 		}
 	}
 	if matched == nil {
-		return nil, sourceError(resolver.name, invalidf("DCLTMPL %q has no data proxy", classTemplate.attr("id")))
+		return nil, sourceError(resolver.name, invalidf("DCLTMPL %q has no data proxy", classTemplate.Attr("id")))
 	}
 	return matched, nil
 }
@@ -98,15 +98,15 @@ func (resolver *resolver) appendFields(
 	if depth > maxRecordNesting {
 		return sourceError(resolver.name, unsupportedf("data record exceeds the supported nesting depth of %d", maxRecordNesting))
 	}
-	for _, item := range record.children {
+	for _, item := range record.Children {
 		if length := len(*fields); length > 0 && (*fields)[length-1].Variable != nil {
-			switch item.name {
+			switch item.Name {
 			case "NAME", "QUAL", "DESC":
 			default:
-				return sourceError(resolver.name, unsupportedf("variable-length field %q is followed by %s", (*fields)[length-1].Name, item.name))
+				return sourceError(resolver.name, unsupportedf("variable-length field %q is followed by %s", (*fields)[length-1].Name, item.Name))
 			}
 		}
-		switch item.name {
+		switch item.Name {
 		case "NAME", "QUAL", "DESC":
 		case "DATAOBJ":
 			field, err := resolver.resolveField(item, uint32(*offset))
@@ -116,9 +116,9 @@ func (resolver *resolver) appendFields(
 			*fields = append(*fields, field)
 			*offset += uint64(field.BitSize())
 		case "GAPDATAOBJ":
-			gap, err := strconv.ParseUint(item.attr("bl"), 10, 32)
+			gap, err := strconv.ParseUint(item.Attr("bl"), 10, 32)
 			if err != nil {
-				return sourceError(resolver.name, invalidf("GAPDATAOBJ has invalid bit length %q", item.attr("bl")))
+				return sourceError(resolver.name, invalidf("GAPDATAOBJ has invalid bit length %q", item.Attr("bl")))
 			}
 			if gap%8 != 0 || *offset%8 != 0 {
 				return sourceError(resolver.name, unsupportedf("top-level GAPDATAOBJ is not byte-aligned"))
@@ -129,15 +129,15 @@ func (resolver *resolver) appendFields(
 				return err
 			}
 		case "DIDDATAREF":
-			reference := item.attr("didRef")
+			reference := item.Attr("didRef")
 			shared := resolver.byID[reference]
-			if shared == nil || shared.name != "DID" {
+			if shared == nil || shared.Name != "DID" {
 				return sourceError(resolver.name, invalidf("DIDDATAREF %q does not resolve", reference))
 			}
 			if _, active := activeReferences[reference]; active {
 				return sourceError(resolver.name, invalidf("DIDDATAREF %q forms a reference cycle", reference))
 			}
-			structure := shared.child("STRUCTURE")
+			structure := shared.Child("STRUCTURE")
 			if structure == nil {
 				return sourceError(resolver.name, invalidf("shared DID %q has no STRUCTURE", reference))
 			}
@@ -151,7 +151,7 @@ func (resolver *resolver) appendFields(
 			prependGroup((*fields)[start:], metadata(shared))
 			prependGroup((*fields)[start:], metadata(item))
 		default:
-			return sourceError(resolver.name, unsupportedf("data record contains unsupported %s", item.name))
+			return sourceError(resolver.name, unsupportedf("data record contains unsupported %s", item.Name))
 		}
 		if *offset > math.MaxUint32 {
 			return sourceError(resolver.name, unsupportedf("data record exceeds the supported bit length"))
@@ -161,7 +161,7 @@ func (resolver *resolver) appendFields(
 }
 
 func (resolver *resolver) resolveField(data *element, offset uint32) (Field, error) {
-	name := data.childText("QUAL")
+	name := data.ChildText("QUAL")
 	if name == "" {
 		return Field{}, sourceError(resolver.name, invalidf("DATAOBJ has no QUAL"))
 	}
@@ -169,23 +169,23 @@ func (resolver *resolver) resolveField(data *element, offset uint32) (Field, err
 }
 
 func (resolver *resolver) resolveFieldDatatype(data *element, name string, offset uint32) (Field, error) {
-	datatype := resolver.datatypes[data.attr("dtref")]
+	datatype := resolver.datatypes[data.Attr("dtref")]
 	if datatype == nil {
-		return Field{}, sourceError(resolver.name, invalidf("field %q references unknown datatype %q", name, data.attr("dtref")))
+		return Field{}, sourceError(resolver.name, invalidf("field %q references unknown datatype %q", name, data.Attr("dtref")))
 	}
-	if len(datatype.childrenNamed("CVALUETYPE")) > 1 || len(datatype.childrenNamed("COMP")) > 1 {
+	if len(datatype.ChildrenNamed("CVALUETYPE")) > 1 || len(datatype.ChildrenNamed("COMP")) > 1 {
 		return Field{}, sourceError(resolver.name, invalidf("field %q has ambiguous coded type or conversion declarations", name))
 	}
-	coded := datatype.child("CVALUETYPE")
+	coded := datatype.Child("CVALUETYPE")
 	if coded == nil {
 		return Field{}, sourceError(resolver.name, invalidf("datatype for field %q has no CVALUETYPE", name))
 	}
-	bitLength64, err := strconv.ParseUint(coded.attr("bl"), 10, 32)
+	bitLength64, err := strconv.ParseUint(coded.Attr("bl"), 10, 32)
 	if err != nil || bitLength64 == 0 {
-		return Field{}, sourceError(resolver.name, invalidf("field %q has invalid bit length %q", name, coded.attr("bl")))
+		return Field{}, sourceError(resolver.name, invalidf("field %q has invalid bit length %q", name, coded.Attr("bl")))
 	}
 	bitLength := uint32(bitLength64)
-	encoding := Encoding(coded.attr("enc"))
+	encoding := Encoding(coded.Attr("enc"))
 	switch encoding {
 	case EncodingUnsigned, EncodingSigned, EncodingBCD, EncodingFloat, EncodingDouble, EncodingASCII, EncodingUTF:
 	default:
@@ -198,12 +198,12 @@ func (resolver *resolver) resolveFieldDatatype(data *element, name string, offse
 	// they are not read here.
 	count := uint32(1)
 	var extent *Extent
-	if coded.attr("qty") == "field" {
-		minimum, minErr := strconv.ParseUint(coded.attr("minsz"), 10, 32)
-		maximum, maxErr := strconv.ParseUint(coded.attr("maxsz"), 10, 32)
+	if coded.Attr("qty") == "field" {
+		minimum, minErr := strconv.ParseUint(coded.Attr("minsz"), 10, 32)
+		maximum, maxErr := strconv.ParseUint(coded.Attr("maxsz"), 10, 32)
 		switch {
 		case minErr != nil || maxErr != nil || minimum > maximum:
-			return Field{}, sourceError(resolver.name, invalidf("field %q has invalid size bounds %q to %q", name, coded.attr("minsz"), coded.attr("maxsz")))
+			return Field{}, sourceError(resolver.name, invalidf("field %q has invalid size bounds %q to %q", name, coded.Attr("minsz"), coded.Attr("maxsz")))
 		case maximum == 0:
 			return Field{}, sourceError(resolver.name, invalidf("field %q is empty", name))
 		case maximum > uint64(math.MaxUint32)/uint64(bitLength):
@@ -213,18 +213,18 @@ func (resolver *resolver) resolveFieldDatatype(data *element, name string, offse
 		if minimum != maximum {
 			extent = &Extent{MinCount: uint32(minimum), MaxCount: uint32(maximum)}
 		}
-	} else if quantity := coded.attr("qty"); quantity != "" && quantity != "atom" {
+	} else if quantity := coded.Attr("qty"); quantity != "" && quantity != "atom" {
 		return Field{}, sourceError(resolver.name, unsupportedf("field %q uses unsupported quantity %q", name, quantity))
 	}
 
 	var byteOrder binary.ByteOrder
-	switch coded.attr("bo") {
+	switch coded.Attr("bo") {
 	case "21":
 		byteOrder = binary.BigEndian
 	case "12":
 		byteOrder = binary.LittleEndian
 	default:
-		return Field{}, sourceError(resolver.name, invalidf("field %q uses unknown byte order %q", name, coded.attr("bo")))
+		return Field{}, sourceError(resolver.name, invalidf("field %q uses unknown byte order %q", name, coded.Attr("bo")))
 	}
 
 	field := Field{
@@ -238,22 +238,22 @@ func (resolver *resolver) resolveFieldDatatype(data *element, name string, offse
 		ByteOrder: byteOrder,
 		Encoding:  encoding,
 	}
-	if physical := datatype.child("PVALUETYPE"); physical != nil {
-		field.Unit = physical.childText("UNIT")
+	if physical := datatype.Child("PVALUETYPE"); physical != nil {
+		field.Unit = physical.ChildText("UNIT")
 	}
-	if comp := datatype.child("COMP"); comp != nil {
+	if comp := datatype.Child("COMP"); comp != nil {
 		field.Conversion, err = parseConversion(comp, encoding == EncodingSigned)
 		if err != nil {
 			return Field{}, sourceError(resolver.name, fmt.Errorf("field %q: %w", name, err))
 		}
-	} else if datatype.name == "LINCOMP" {
+	} else if datatype.Name == "LINCOMP" {
 		return Field{}, sourceError(resolver.name, invalidf("field %q: LINCOMP has no COMP", name))
 	}
-	for _, textMap := range datatype.childrenNamed("TEXTMAP") {
-		first, firstErr := parseBound(textMap.attr("s"))
-		last, lastErr := parseBound(textMap.attr("e"))
+	for _, textMap := range datatype.ChildrenNamed("TEXTMAP") {
+		first, firstErr := parseBound(textMap.Attr("s"))
+		last, lastErr := parseBound(textMap.Attr("e"))
 		if firstErr != nil || lastErr != nil {
-			return Field{}, sourceError(resolver.name, invalidf("field %q has an invalid choice range %q to %q", name, textMap.attr("s"), textMap.attr("e")))
+			return Field{}, sourceError(resolver.name, invalidf("field %q has an invalid choice range %q to %q", name, textMap.Attr("s"), textMap.Attr("e")))
 		}
 		// Text maps also label whole bands, such as reserved or unused ranges.
 		// A band is presentation rather than a distinct value, and dropping it
@@ -261,7 +261,7 @@ func (resolver *resolver) resolveFieldDatatype(data *element, name string, offse
 		if first != last {
 			continue
 		}
-		label := textMap.child("TEXT").childText("TUV")
+		label := textMap.Child("TEXT").ChildText("TUV")
 		if label == "" {
 			return Field{}, sourceError(resolver.name, invalidf("field %q contains a choice with no label", name))
 		}

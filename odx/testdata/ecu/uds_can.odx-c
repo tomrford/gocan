@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ODX MODEL-VERSION="2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <COMPARAM-SPEC ID="cs_uds_can">
+    <SHORT-NAME>UDS_CAN_Spec</SHORT-NAME>
+    <PROT-STACKS>
+      <PROT-STACK ID="ps_uds_can">
+        <SHORT-NAME>UDS_CAN_Stack</SHORT-NAME>
+        <PDU-PROTOCOL-TYPE>ISO_15765_3_on_ISO_15765_2</PDU-PROTOCOL-TYPE>
+        <PHYSICAL-LINK-TYPE>ISO_11898_2_DWCAN</PHYSICAL-LINK-TYPE>
+        <COMPARAM-SUBSET-REFS>
+          <COMPARAM-SUBSET-REF ID-REF="cps_uds_can" DOCREF="UDS_CAN_Params" DOCTYPE="COMPARAM-SUBSET"/>
+        </COMPARAM-SUBSET-REFS>
+      </PROT-STACK>
+    </PROT-STACKS>
+  </COMPARAM-SPEC>
+</ODX>
