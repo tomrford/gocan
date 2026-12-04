@@ -76,7 +76,7 @@ type Limits struct {
 	MaxDiagnostics int
 }
 
-// Options configures Load, LoadFile, and Stream.
+// Options configures Load, LoadFile, and Read.
 type Options struct {
 	// Format forces a specific trace format. FormatUnknown auto-detects from
 	// header bytes and file name.
@@ -177,15 +177,16 @@ func LoadFile(path string, opts Options) (*gocan.Capture, Metadata, error) {
 // Load reads a trace from input into a new Capture.
 func Load(input io.Reader, name string, opts Options) (*gocan.Capture, Metadata, error) {
 	capture := gocan.NewCapture()
-	meta, err := Stream(input, name, capture.RecordWriter(), opts)
+	meta, err := Read(input, name, capture.RecordWriter(), opts)
 	if err != nil {
 		return nil, meta, err
 	}
 	return capture, meta, nil
 }
 
-// Stream detects (unless opts.Format is set) and streams a trace into dst.
-func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) (Metadata, error) {
+// Read detects (unless opts.Format is set) and reads a trace into dst in
+// chronological order.
+func Read(input io.Reader, name string, dst gocan.RecordWriter, opts Options) (Metadata, error) {
 	if input == nil {
 		return Metadata{}, errors.New("trace: reader requires an input")
 	}
@@ -220,9 +221,9 @@ func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) 
 		}
 		switch format {
 		case FormatMF4:
-			return streamMF4(ra, size, dst, opts)
+			return readMF4(ra, size, dst, opts)
 		case FormatASC:
-			return streamASC(io.NewSectionReader(ra, 0, size), dst, opts)
+			return readASC(io.NewSectionReader(ra, 0, size), dst, opts)
 		default:
 			return Metadata{}, fmt.Errorf("%w: %q", ErrUnsupportedFormat, name)
 		}
@@ -243,24 +244,24 @@ func Stream(input io.Reader, name string, dst gocan.RecordWriter, opts Options) 
 
 	switch format {
 	case FormatASC:
-		return streamASC(combined, dst, opts)
+		return readASC(combined, dst, opts)
 
 	case FormatMF4:
 		data, err := io.ReadAll(combined)
 		if err != nil {
 			return Metadata{Format: FormatMF4}, err
 		}
-		return streamMF4(bytes.NewReader(data), int64(len(data)), dst, opts)
+		return readMF4(bytes.NewReader(data), int64(len(data)), dst, opts)
 
 	default:
-		if _, perr := combined.Peek(len(prefix) + 1); perr != nil && !errors.Is(perr, io.EOF) {
-			return Metadata{}, perr
+		if bounded.err != nil {
+			return Metadata{}, bounded.err
 		}
 		return Metadata{}, fmt.Errorf("%w: %q", ErrUnsupportedFormat, name)
 	}
 }
 
-func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, error) {
+func readASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, error) {
 	am, err := asc.Read(r, dst, asc.ReadOptions{
 		BaseTime:       opts.BaseTime,
 		Location:       opts.Location,
@@ -293,7 +294,7 @@ func streamASC(r io.Reader, dst gocan.RecordWriter, opts Options) (Metadata, err
 	return meta, err
 }
 
-func streamMF4(ra io.ReaderAt, size int64, dst gocan.RecordWriter, opts Options) (Metadata, error) {
+func readMF4(ra io.ReaderAt, size int64, dst gocan.RecordWriter, opts Options) (Metadata, error) {
 	mm, err := mf4.Read(ra, size, dst, mf4.ReadOptions{
 		BaseTime:           opts.BaseTime,
 		Location:           opts.Location,
@@ -371,6 +372,7 @@ func readerAtWithSize(r io.Reader) (io.ReaderAt, int64, bool) {
 type boundedReader struct {
 	r         io.Reader
 	remaining int64
+	err       error
 }
 
 func (b *boundedReader) Read(p []byte) (int, error) {
@@ -381,9 +383,16 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 		var probe [1]byte
 		n, err := b.r.Read(probe[:])
 		if n > 0 {
-			return 0, fmt.Errorf("%w: input exceeds byte limit", ErrLimitExceeded)
+			err = fmt.Errorf("%w: input exceeds byte limit", ErrLimitExceeded)
+			if b.err == nil {
+				b.err = err
+			}
+			return 0, err
 		}
 		if err != nil {
+			if !errors.Is(err, io.EOF) && b.err == nil {
+				b.err = err
+			}
 			return 0, err
 		}
 		return 0, nil
@@ -393,5 +402,8 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	}
 	n, err := b.r.Read(p)
 	b.remaining -= int64(n)
+	if err != nil && !errors.Is(err, io.EOF) && b.err == nil {
+		b.err = err
+	}
 	return n, err
 }

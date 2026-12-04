@@ -392,13 +392,23 @@ func TestTraceLimitsAndUnsupportedFormat(t *testing.T) {
 		t.Fatalf("MF4 streaming MaxInt64 = (len=%d, err=%v), want (1, nil)", cMax.Len(), err)
 	}
 
-	// Exact-limit probe must propagate non-EOF reader error rather than masking it as ErrUnsupportedFormat.
+	// Exact-limit probe and buffered sniff errors must propagate without blocking on extra reads.
 	sentinelErr := errors.New("boom I/O error")
 	errReader := &afterBytesErrReader{data: []byte("abcd"), err: sentinelErr}
 	if _, _, err := trace.Load(errReader, "unknown.bin", trace.Options{
 		Limits: trace.Limits{MaxInputBytes: 4},
 	}); !errors.Is(err, sentinelErr) {
 		t.Fatalf("exact-limit probe err = %v, want %v", err, sentinelErr)
+	}
+	sameReadErr := &sameReadErrReader{data: bytes.Repeat([]byte("x"), 65), err: sentinelErr}
+	if _, _, err := trace.Load(sameReadErr, "unknown.bin", trace.Options{}); !errors.Is(err, sentinelErr) {
+		t.Fatalf("same-read 65B+err = %v, want %v", err, sentinelErr)
+	}
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pr.Close(); _ = pw.Close() })
+	go func() { _, _ = pw.Write(bytes.Repeat([]byte("x"), 64)) }()
+	if _, _, err := trace.Load(pr, "unknown.bin", trace.Options{}); !errors.Is(err, trace.ErrUnsupportedFormat) {
+		t.Fatalf("open 64B pipe err = %v, want ErrUnsupportedFormat", err)
 	}
 
 	// Out-of-order ASC loaded via trace.Load must yield strictly monotonic DecodeSeries Times.
@@ -447,6 +457,17 @@ func (r *afterBytesErrReader) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	return 0, r.err
+}
+
+type sameReadErrReader struct {
+	data []byte
+	err  error
+}
+
+func (r *sameReadErrReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, r.err
 }
 
 type countingReader struct {
