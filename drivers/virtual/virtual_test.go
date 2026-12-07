@@ -108,8 +108,27 @@ func TestBusLifecycleIsIndependentFromSharedCapture(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Close() })
 
-	if _, err := network.Open(context.Background(), capture, Config{ID: 2, Name: "duplicate"}); err == nil {
-		t.Fatal("Open accepted a duplicate bus ID")
+	otherCapture := gocan.NewCapture()
+	other, err := network.Open(context.Background(), otherCapture, Config{ID: 1, Name: "other"})
+	if err != nil {
+		t.Fatalf("Open other: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	// Both ID-1 endpoints are active at once before first closes.
+	beforeOtherSend := capture.End()
+	if err := other.Send(context.Background(), gocan.Frame{ID: 0x111}); err != nil {
+		t.Fatalf("other Send: %v", err)
+	}
+	if _, _, err := capture.Next(ctx, gocan.FrameKey{
+		Bus:       first.ID(),
+		ID:        0x111,
+		Direction: gocan.DirectionReceive,
+	}, beforeOtherSend); err != nil {
+		t.Fatalf("first did not receive from same-ID peer: %v", err)
 	}
 
 	if err := first.Close(); err != nil {
@@ -126,13 +145,13 @@ func TestBusLifecycleIsIndependentFromSharedCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFrame: %v", err)
 	}
+
 	cursor := capture.End()
+	otherCursor := otherCapture.End()
 	if err := second.Send(context.Background(), frame); err != nil {
 		t.Fatalf("second Send after first closed: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
 	transmitted, _, err := capture.Next(ctx, gocan.FrameKey{
 		Bus:       second.ID(),
 		ID:        frame.ID,
@@ -151,6 +170,13 @@ func TestBusLifecycleIsIndependentFromSharedCapture(t *testing.T) {
 	}
 	if transmitted.Direction != gocan.DirectionTransmit || received.Direction != gocan.DirectionReceive {
 		t.Fatalf("self-reception directions = %v, %v, want TX then RX", transmitted.Direction, received.Direction)
+	}
+	if _, _, err := otherCapture.Next(ctx, gocan.FrameKey{
+		Bus:       other.ID(),
+		ID:        frame.ID,
+		Direction: gocan.DirectionReceive,
+	}, otherCursor); err != nil {
+		t.Fatalf("wait for peer with matching bus ID: %v", err)
 	}
 }
 
