@@ -88,7 +88,9 @@ func (a *api) check(operation string, result uintptr) error {
 	if cause != nil {
 		return fmt.Errorf("%w: %v", cause, err)
 	}
-	// Nonzero warning statuses are also rejected: setup must not silently alter timing.
+	// Nonzero warning statuses are also rejected: setup must not silently alter
+	// timing or run unqualified. This includes 0x3ff63040, a CAN FD data rate
+	// above the transceiver's qualified rate.
 	return err
 }
 

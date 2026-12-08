@@ -56,7 +56,10 @@ func (channel Channel) Driver() string {
 // "USBCANFD-200U (0:1)".
 func (channel Channel) Name() string { return channel.name }
 
-// SupportsFD reports whether the channel supports CAN FD.
+// SupportsFD reports whether the channel supports CAN FD. It does not
+// guarantee any data rate: native drivers report no data-rate limit, and
+// NI-XNET fails Open when the data rate exceeds the transceiver's qualified
+// rate.
 func (channel Channel) SupportsFD() bool { return channel.supportsFD }
 
 // ExternallyConfigured reports whether something other than gocan owns the
