@@ -48,6 +48,24 @@ func BenchmarkAppend(b *testing.B) {
 	}
 }
 
+// BenchmarkAppendManyKeys appends while cycling through 256 identifiers.
+func BenchmarkAppendManyKeys(b *testing.B) {
+	capture := NewCapture()
+	var events [256]FrameEvent
+	for i := range events {
+		events[i] = benchEvent(1, 0x100+uint32(i), 8)
+	}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if err := capture.Append(events[i%len(events)]); err != nil {
+			b.Fatal(err)
+		}
+		if i%benchClearInterval == benchClearInterval-1 {
+			capture.Clear()
+		}
+	}
+}
+
 func BenchmarkAppendParallel(b *testing.B) {
 	capture := NewCapture()
 	var buses atomic.Uint32
