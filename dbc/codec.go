@@ -31,10 +31,16 @@ var (
 	ErrFrameMismatch = errors.New("dbc: frame does not match message")
 	// ErrUnsupportedMessage means the codec cannot perform the operation on
 	// this message definition, such as a message not obtained from Parse, a
-	// signal wider than 64 bits, a frame operation on a message longer than one
-	// frame, or an encode on a message whose definition cannot be written
-	// consistently.
+	// multiplexor wider than 64 bits, a frame operation on a message longer
+	// than one frame, or an encode on a message whose definition cannot be
+	// written consistently.
 	ErrUnsupportedMessage = errors.New("dbc: unsupported message")
+	// ErrUnsupportedSignal means the codec cannot perform the operation on one
+	// signal, such as a signal wider than 64 bits that is signed, scaled or
+	// labelled, or a numeric decode of a byte-array signal. Other signals of
+	// the message remain usable; an encode fails only when the signal is
+	// active on the selected multiplexing path.
+	ErrUnsupportedSignal = errors.New("dbc: unsupported signal")
 	// ErrUnrepresentable means Write or Edit cannot express part of the model as
 	// DBC text, such as an out-of-range identifier, an invalid name or string, or
 	// a character the original encoding cannot represent.
@@ -48,8 +54,11 @@ type messageCodec struct {
 	constraints   []map[int][]MultiplexRange
 	selectors     []bool
 	choices       [][]scalar.Choice
-	err           error
-	writeErr      error
+	// signalErrs records why the codec cannot represent a signal, without
+	// disabling the rest of the message.
+	signalErrs []error
+	err        error
+	writeErr   error
 }
 
 // MessageByName returns the message with name.
@@ -162,8 +171,7 @@ func (message *Message) SignalByName(name string) (*Signal, bool) {
 // active on the selected multiplexing path. A scaled physical value is
 // quantized to the nearest raw value, so Decode can differ from the encoded
 // input by up to half a scale step. The message must fit one CAN frame; use
-// EncodePayload for transported messages. Signals wider than 64 bits are not
-// supported by the codec.
+// EncodePayload for transported messages.
 func (message *Message) Encode(values Values) (gocan.Frame, error) {
 	codec, err := message.writableCodec()
 	if err != nil {
@@ -197,18 +205,21 @@ func (message *Message) EncodePayload(values Values) ([]byte, error) {
 }
 
 func (codec *messageCodec) encode(message *Message, data []byte, values Values) error {
-	raw, provided, err := codec.convertValues(message, values)
+	encoded, err := codec.convertValues(message, values)
 	if err != nil {
 		return err
 	}
-	active, err := codec.activeSignals(message, raw)
+	active, err := codec.activeSignals(message, encoded.raw)
 	if err != nil {
 		return err
 	}
 	for index, signal := range message.Signals {
-		_, hasValue := provided[index]
+		hasValue := encoded.has(index)
 		switch {
 		case active[index] && !hasValue:
+			if err := codec.signalErr(message, index); err != nil {
+				return err
+			}
 			return fmt.Errorf("%w: message %q requires signal %q", ErrMissingValue, message.Name, signal.Name)
 		case !active[index] && hasValue:
 			return fmt.Errorf("%w: signal %q is inactive for the selected multiplexing path", ErrInactiveSignal, signal.Name)
@@ -217,8 +228,40 @@ func (codec *messageCodec) encode(message *Message, data []byte, values Values) 
 
 	for index := range message.Signals {
 		if active[index] {
-			writeSignalBits(data, message.Signals[index], raw[index])
+			encoded.write(data, message.Signals[index], index)
 		}
+	}
+	return nil
+}
+
+// encodedValues holds converted values: raw integers or float bits for
+// signals up to 64 bits, and bytes for byte-array signals.
+type encodedValues struct {
+	raw   map[int]uint64
+	bytes map[int][]byte
+}
+
+func (values encodedValues) has(index int) bool {
+	if _, ok := values.raw[index]; ok {
+		return true
+	}
+	_, ok := values.bytes[index]
+	return ok
+}
+
+func (values encodedValues) write(data []byte, signal Signal, index int) {
+	if value, ok := values.bytes[index]; ok {
+		writeSignalBytes(data, signal, value)
+		return
+	}
+	writeSignalBits(data, signal, values.raw[index])
+}
+
+// signalErr returns an error wrapping ErrUnsupportedSignal when the codec
+// cannot represent the signal at index.
+func (codec *messageCodec) signalErr(message *Message, index int) error {
+	if err := codec.signalErrs[index]; err != nil {
+		return fmt.Errorf("%w: message %q: %w", ErrUnsupportedSignal, message.Name, err)
 	}
 	return nil
 }
@@ -227,8 +270,7 @@ func (codec *messageCodec) encode(message *Message, data []byte, values Values) 
 // existing raw bits. Changing a multiplexing path requires values for every
 // signal that becomes active on the new path. Patch validates all changes
 // before modifying frame. Messages longer than the 64-byte raw frame
-// representation or containing a signal wider than 64 bits are not supported
-// by the codec.
+// representation are not supported.
 func (message *Message) Patch(frame *gocan.Frame, changes Values) error {
 	codec, err := message.writableCodec()
 	if err != nil {
@@ -240,7 +282,7 @@ func (message *Message) Patch(frame *gocan.Frame, changes Values) error {
 	if err := message.validateFrame(*frame); err != nil {
 		return err
 	}
-	changedRaw, changed, err := codec.convertValues(message, changes)
+	changed, err := codec.convertValues(message, changes)
 	if err != nil {
 		return err
 	}
@@ -251,7 +293,7 @@ func (message *Message) Patch(frame *gocan.Frame, changes Values) error {
 	for index, value := range oldSelectors {
 		newSelectors[index] = value
 	}
-	for index, value := range changedRaw {
+	for index, value := range changed.raw {
 		if codec.selectors[index] {
 			newSelectors[index] = value
 		}
@@ -266,34 +308,37 @@ func (message *Message) Patch(frame *gocan.Frame, changes Values) error {
 	}
 
 	for index, signal := range message.Signals {
-		if codec.selectors[index] && newActive[index] && !oldActive[index] {
-			if _, ok := changed[index]; !ok {
-				return fmt.Errorf("%w: multiplexor %q became active and requires a value", ErrMissingValue, signal.Name)
-			}
+		if codec.selectors[index] && newActive[index] && !oldActive[index] && !changed.has(index) {
+			return fmt.Errorf("%w: multiplexor %q became active and requires a value", ErrMissingValue, signal.Name)
 		}
 	}
 	for index, signal := range message.Signals {
-		_, isChanged := changed[index]
+		isChanged := changed.has(index)
 		switch {
 		case newActive[index] && !oldActive[index] && !isChanged:
+			if err := codec.signalErr(message, index); err != nil {
+				return err
+			}
 			return fmt.Errorf("%w: signal %q became active and requires a value", ErrMissingValue, signal.Name)
 		case !newActive[index] && isChanged:
 			return fmt.Errorf("%w: signal %q is inactive for the selected multiplexing path", ErrInactiveSignal, signal.Name)
 		}
 	}
 
-	for index := range changed {
-		writeSignalBits(data, message.Signals[index], changedRaw[index])
+	for index := range message.Signals {
+		if changed.has(index) {
+			changed.write(data, message.Signals[index], index)
+		}
 	}
 	return nil
 }
 
 // Decode returns the physical value of one named signal from frame. A raw
 // value carrying a value description decodes to its label; other values decode
-// numerically. It reads only that signal and the multiplexors needed to
+// numerically, and a signal wider than 64 bits decodes to a new []byte as
+// described by Values. It reads only that signal and the multiplexors needed to
 // establish whether it is active. The message must fit one CAN frame; use
-// DecodePayload for transported messages. Signals wider than 64 bits are not
-// supported by the codec.
+// DecodePayload for transported messages.
 // J1939 definitions match by canonical PGN, regardless of priority, source or
 // destination. Select the appropriate definition first when a PGN is ambiguous.
 // An inactive signal returns an error wrapping ErrInactiveSignal.
@@ -321,6 +366,9 @@ func (message *Message) DecodePayload(payload []byte, name string) (any, error) 
 	if !ok {
 		return nil, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
 	}
+	if err := codec.signalErr(message, index); err != nil {
+		return nil, err
+	}
 	active, err := codec.signalActiveInPayload(message, payload, index)
 	if err != nil {
 		return nil, err
@@ -330,6 +378,9 @@ func (message *Message) DecodePayload(payload []byte, name string) (any, error) 
 	}
 	if !signalAvailable(message.Signals[index], len(payload)) {
 		return nil, fmt.Errorf("%w: signal %q is not present in the %d-byte payload", ErrFrameMismatch, name, len(payload))
+	}
+	if isByteArray(message.Signals[index]) {
+		return readSignalBytes(payload, message.Signals[index]), nil
 	}
 	return decodeSignalValue(message.Signals[index], codec.choices[index], readSignalBits(payload, message.Signals[index])), nil
 }
@@ -379,18 +430,24 @@ func compileMessageCodec(message *Message) *messageCodec {
 		constraints:   make([]map[int][]MultiplexRange, len(message.Signals)),
 		selectors:     make([]bool, len(message.Signals)),
 		choices:       make([][]scalar.Choice, len(message.Signals)),
+		signalErrs:    make([]error, len(message.Signals)),
 	}
 	if len(message.Signals) > 0 {
 		codec.signals = &message.Signals[0]
 	}
 	for index, signal := range message.Signals {
-		if signal.BitLength > 64 {
-			codec.err = fmt.Errorf("signal %q exceeds the 64-bit codec representation", signal.Name)
-			return codec
-		}
 		if signal.ByteOrder != BigEndian && signal.ByteOrder != LittleEndian {
 			codec.err = fmt.Errorf("signal %q has unsupported byte order %v", signal.Name, signal.ByteOrder)
 			return codec
+		}
+		if isByteArray(signal) {
+			if signal.IsMultiplexer {
+				codec.err = fmt.Errorf("multiplexor %q exceeds 64 bits", signal.Name)
+				return codec
+			}
+			if signal.ValueType != ValueTypeInteger || signal.Signed || signal.Factor != 1 || signal.Offset != 0 || len(signal.Values) > 0 {
+				codec.signalErrs[index] = fmt.Errorf("signal %q is wider than 64 bits and is not an unsigned, unscaled, unlabelled integer", signal.Name)
+			}
 		}
 		if len(signal.Values) > 0 {
 			choices := make([]scalar.Choice, len(signal.Values))
@@ -401,6 +458,11 @@ func compileMessageCodec(message *Message) *messageCodec {
 		}
 		codec.signalsByName[signal.Name] = index
 		codec.selectors[index] = signal.IsMultiplexer
+		if codec.signalErrs[index] != nil {
+			// The signal is refused wherever it is used, so its scaling and
+			// range cannot make the rest of the message unwritable.
+			continue
+		}
 		if codec.writeErr == nil && (signal.Factor == 0 || math.IsNaN(signal.Factor) || math.IsInf(signal.Factor, 0) ||
 			math.IsNaN(signal.Offset) || math.IsInf(signal.Offset, 0)) {
 			codec.writeErr = fmt.Errorf("signal %q must have a finite nonzero factor and finite offset", signal.Name)
@@ -461,19 +523,34 @@ func (codec *messageCodec) signalConstraints(message *Message, index int, visiti
 }
 
 func (codec *messageCodec) validateOverlaps(message *Message) error {
-	// A signal of at most 64 bits touches at most two adjacent 64-bit words,
-	// including Motorola bit ordering. Keep its absolute word offset separate
-	// so sparse transported messages do not allocate by declared payload size.
+	// Each signal's mask covers only the 64-bit words between its lowest and
+	// highest bit, so sparse transported messages do not allocate by declared
+	// payload size. All masks share one backing slice.
 	type signalMask struct {
 		first uint32
-		words [2]uint64
+		count int
+		words []uint64
 	}
-	bits := make([]signalMask, len(message.Signals))
+	masks := make([]signalMask, len(message.Signals))
+	total := 0
 	for index, signal := range message.Signals {
-		bits[index].first = signal.StartBit / 64
-		signal.StartBit %= 64
-		visitSignalBits(signal, func(bit uint32) {
-			bits[index].words[bit/64] |= uint64(1) << (bit % 64)
+		low, high := ^uint32(0), uint32(0)
+		visitSignalBits(signal, func(bit, _ uint32) {
+			low, high = min(low, bit), max(high, bit)
+		})
+		if low > high {
+			low, high = 0, 0
+		}
+		masks[index].first = low / 64
+		masks[index].count = int(high/64-low/64) + 1
+		total += masks[index].count
+	}
+	words := make([]uint64, total)
+	for index, signal := range message.Signals {
+		mask := &masks[index]
+		mask.words, words = words[:mask.count:mask.count], words[mask.count:]
+		visitSignalBits(signal, func(bit, _ uint32) {
+			mask.words[bit/64-mask.first] |= uint64(1) << (bit % 64)
 		})
 	}
 	for left := range message.Signals {
@@ -481,14 +558,13 @@ func (codec *messageCodec) validateOverlaps(message *Message) error {
 			if !constraintsCompatible(codec.constraints[left], codec.constraints[right]) {
 				continue
 			}
-			a, b := bits[left], bits[right]
-			if a.first > b.first {
-				a, b = b, a
-			}
-			distance := b.first - a.first
-			if distance == 0 && (a.words[0]&b.words[0]|a.words[1]&b.words[1]) != 0 ||
-				distance == 1 && a.words[1]&b.words[0] != 0 {
-				return fmt.Errorf("signals %q and %q overlap while active", message.Signals[left].Name, message.Signals[right].Name)
+			a, b := masks[left], masks[right]
+			first := max(a.first, b.first)
+			end := min(a.first+uint32(len(a.words)), b.first+uint32(len(b.words)))
+			for word := first; word < end; word++ {
+				if a.words[word-a.first]&b.words[word-b.first] != 0 {
+					return fmt.Errorf("signals %q and %q overlap while active", message.Signals[left].Name, message.Signals[right].Name)
+				}
 			}
 		}
 	}
@@ -516,22 +592,35 @@ func rangesIntersect(left, right []MultiplexRange) bool {
 	return false
 }
 
-func (codec *messageCodec) convertValues(message *Message, values Values) (map[int]uint64, map[int]struct{}, error) {
-	raw := make(map[int]uint64, len(values))
-	provided := make(map[int]struct{}, len(values))
+func (codec *messageCodec) convertValues(message *Message, values Values) (encodedValues, error) {
+	encoded := encodedValues{raw: make(map[int]uint64, len(values))}
 	for name, value := range values {
 		index, ok := codec.signalsByName[name]
 		if !ok {
-			return nil, nil, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
+			return encodedValues{}, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
 		}
-		encoded, err := encodeSignalValue(message.Signals[index], codec.choices[index], value)
+		if err := codec.signalErr(message, index); err != nil {
+			return encodedValues{}, err
+		}
+		signal := message.Signals[index]
+		if isByteArray(signal) {
+			data, err := encodeSignalBytes(signal, value)
+			if err != nil {
+				return encodedValues{}, fmt.Errorf("%w: signal %q: %w", ErrInvalidValue, name, err)
+			}
+			if encoded.bytes == nil {
+				encoded.bytes = make(map[int][]byte)
+			}
+			encoded.bytes[index] = data
+			continue
+		}
+		raw, err := encodeSignalValue(signal, codec.choices[index], value)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: signal %q: %w", ErrInvalidValue, name, err)
+			return encodedValues{}, fmt.Errorf("%w: signal %q: %w", ErrInvalidValue, name, err)
 		}
-		raw[index] = encoded
-		provided[index] = struct{}{}
+		encoded.raw[index] = raw
 	}
-	return raw, provided, nil
+	return encoded, nil
 }
 
 func (codec *messageCodec) activeSignals(message *Message, raw map[int]uint64) ([]bool, error) {
@@ -872,7 +961,7 @@ func setDataBit(data []byte, bit uint32, value bool) {
 func signalAvailable(signal Signal, payloadLength int) bool {
 	available := true
 	payloadBits := uint64(payloadLength) * 8
-	visitSignalBits(signal, func(bit uint32) {
+	visitSignalBits(signal, func(bit, _ uint32) {
 		if uint64(bit) >= payloadBits {
 			available = false
 		}
@@ -880,18 +969,81 @@ func signalAvailable(signal Signal, payloadLength int) bool {
 	return available
 }
 
-func visitSignalBits(signal Signal, visit func(uint32)) {
+// visitSignalBits visits each payload bit of signal together with the bit of
+// the signal's integer value it carries, counted from the least-significant
+// bit.
+func visitSignalBits(signal Signal, visit func(dataBit, valueBit uint32)) {
 	if signal.ByteOrder == LittleEndian {
 		for index := uint32(0); index < signal.BitLength; index++ {
-			visit(signal.StartBit + index)
+			visit(signal.StartBit+index, index)
 		}
 		return
 	}
 	bit := signal.StartBit
 	for index := uint32(0); index < signal.BitLength; index++ {
-		visit(bit)
+		visit(bit, signal.BitLength-1-index)
 		bit = nextBigEndianBit(bit)
 	}
+}
+
+// isByteArray reports whether signal is too wide for the 64-bit numeric
+// representation and is therefore encoded and decoded as bytes.
+func isByteArray(signal Signal) bool {
+	return signal.BitLength > 64
+}
+
+// byteArrayBit locates bit of a signal's integer value, counted from the
+// least-significant bit, in its byte-array representation of length bytes:
+// little-endian for Intel signals and big-endian for Motorola signals.
+func byteArrayBit(signal Signal, length int, bit uint32) (int, byte) {
+	index := int(bit / 8)
+	if signal.ByteOrder == BigEndian {
+		index = length - 1 - index
+	}
+	return index, byte(1) << (bit % 8)
+}
+
+func readSignalBytes(data []byte, signal Signal) []byte {
+	value := make([]byte, (signal.BitLength+7)/8)
+	visitSignalBits(signal, func(dataBit, valueBit uint32) {
+		if data[dataBit/8]&(byte(1)<<(dataBit%8)) != 0 {
+			index, mask := byteArrayBit(signal, len(value), valueBit)
+			value[index] |= mask
+		}
+	})
+	return value
+}
+
+func writeSignalBytes(data []byte, signal Signal, value []byte) {
+	visitSignalBits(signal, func(dataBit, valueBit uint32) {
+		index, mask := byteArrayBit(signal, len(value), valueBit)
+		setDataBit(data, dataBit, value[index]&mask != 0)
+	})
+}
+
+func encodeSignalBytes(signal Signal, value any) ([]byte, error) {
+	length := int((signal.BitLength + 7) / 8)
+	data, ok := value.([]byte)
+	if !ok {
+		reflected := reflect.ValueOf(value)
+		if !reflected.IsValid() || reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array ||
+			reflected.Type().Elem().Kind() != reflect.Uint8 {
+			return nil, fmt.Errorf("byte-array value has type %T, want []byte", value)
+		}
+		data = make([]byte, reflected.Len())
+		for index := range data {
+			data[index] = byte(reflected.Index(index).Uint())
+		}
+	}
+	if len(data) != length {
+		return nil, fmt.Errorf("byte-array value has %d bytes, want %d", len(data), length)
+	}
+	for bit := signal.BitLength; bit < uint32(length)*8; bit++ {
+		if index, mask := byteArrayBit(signal, length, bit); data[index]&mask != 0 {
+			return nil, fmt.Errorf("byte-array value sets bits beyond the signal's %d bits", signal.BitLength)
+		}
+	}
+	return data, nil
 }
 
 func nextBigEndianBit(bit uint32) uint32 {

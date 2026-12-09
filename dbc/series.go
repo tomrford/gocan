@@ -56,7 +56,22 @@ func (message *Message) SignalDecoder(name string) (*SignalDecoder, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
 	}
+	if err := codec.numericSignalErr(message, index); err != nil {
+		return nil, err
+	}
 	return compileSignalDecoder(message, codec, index), nil
+}
+
+// numericSignalErr returns an error wrapping ErrUnsupportedSignal when the
+// signal at index has no numeric decoding.
+func (codec *messageCodec) numericSignalErr(message *Message, index int) error {
+	if err := codec.signalErr(message, index); err != nil {
+		return err
+	}
+	if isByteArray(message.Signals[index]) {
+		return fmt.Errorf("%w: message %q signal %q is a byte array, not a number", ErrUnsupportedSignal, message.Name, message.Signals[index].Name)
+	}
+	return nil
 }
 
 func compileSignalDecoder(message *Message, codec *messageCodec, index int) *SignalDecoder {
@@ -161,8 +176,10 @@ func (d *SignalDecoder) decodeSeriesPayload(payload []byte) (value float64, ok b
 // single pass, returning one dense SignalSeries per requested signal (in the
 // order of names) and the advanced cursor for incremental reads.
 //
-// If names is empty, every signal declared by message is decoded in declaration
-// order.
+// If names is empty, every numeric signal declared by message is decoded in
+// declaration order; byte-array signals wider than 64 bits and signals the
+// codec cannot represent are left out. Naming one returns an error wrapping
+// ErrUnsupportedSignal.
 //
 // Inactive multiplexed frames and frames whose format or length cannot carry
 // the signal are omitted rather than padded with NaN, so every SignalSeries has
@@ -198,9 +215,11 @@ func (message *Message) DecodeSeries(
 	}
 
 	if len(names) == 0 {
-		names = make([]string, len(message.Signals))
+		names = make([]string, 0, len(message.Signals))
 		for i := range message.Signals {
-			names[i] = message.Signals[i].Name
+			if codec.numericSignalErr(message, i) == nil {
+				names = append(names, message.Signals[i].Name)
+			}
 		}
 	}
 
@@ -210,6 +229,9 @@ func (message *Message) DecodeSeries(
 		idx, ok := codec.signalsByName[name]
 		if !ok {
 			return nil, gocan.Cursor{}, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
+		}
+		if err := codec.numericSignalErr(message, idx); err != nil {
+			return nil, gocan.Cursor{}, err
 		}
 		decoders[i] = compileSignalDecoder(message, codec, idx)
 		series[i].Name = name
@@ -317,7 +339,7 @@ func signalMinBytes(signal Signal) int {
 		return 0
 	}
 	var maxBit uint32
-	visitSignalBits(signal, func(bit uint32) {
+	visitSignalBits(signal, func(bit, _ uint32) {
 		if bit > maxBit {
 			maxBit = bit
 		}

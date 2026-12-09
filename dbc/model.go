@@ -146,6 +146,14 @@ type Message struct {
 // Scaled integer signals use float64 arithmetic and round to the nearest raw
 // value; native Go integers must first convert to float64 exactly, while JSON
 // numbers use normal float64 rounding.
+//
+// A signal wider than 64 bits is a byte array: its unsigned integer value as
+// ceil(BitLength/8) bytes, little-endian for an Intel signal and big-endian for
+// a Motorola signal, so a byte-aligned signal reads as its payload bytes in
+// order. It encodes from a []byte or byte array of exactly that length whose
+// bits beyond BitLength are zero, and decodes to a new []byte. Such a signal
+// must be an unsigned, unscaled integer without value descriptions; otherwise
+// operations on it return an error wrapping ErrUnsupportedSignal.
 type Values map[string]any
 
 // FrameFormat is the message format declared by VFrameFormat.

@@ -1,0 +1,42 @@
+VERSION ""
+
+NS_ :
+	BA_DEF_
+	BA_
+	VAL_
+
+BS_:
+
+BU_: Charger Gateway
+
+BO_ 2589284365 MeterID: 32 Charger
+ SG_ MeterID : 0|256@1+ (1,0) [0|1.15792089237316E+77] "" Gateway
+
+BO_ 2527679874 Ident: 48 Charger
+ SG_ Counter : 0|8@1+ (1,0) [0|255] "" Gateway
+ SG_ Status : 8|8@1+ (1,0) [0|255] "" Gateway
+ SG_ EVSEID : 16|320@1+ (1,0) [0|2.13598703592091E+96] "" Gateway
+ SG_ Tail : 336|8@1+ (1,0) [0|255] "" Gateway
+
+BO_ 2147484672 Mixed: 64 Charger
+ SG_ Selector M : 0|4@1+ (1,0) [0|15] "" Gateway
+ SG_ Unaligned m1 : 4|100@1+ (1,0) [0|0] "" Gateway
+ SG_ Motorola m1 : 111|128@0+ (1,0) [0|0] "" Gateway
+ SG_ Scaled m2 : 8|200@1+ (2,0) [0|0] "" Gateway
+ SG_ Signed m3 : 8|96@1- (1,0) [0|0] "" Gateway
+ SG_ Labelled m4 : 8|72@1+ (1,0) [0|0] "" Gateway
+ SG_ Narrow : 504|8@1+ (1,0) [0|255] "" Gateway
+
+BO_ 2147484673 Overlap: 64 Charger
+ SG_ Blob : 0|256@1+ (1,0) [0|0] "" Gateway
+ SG_ Late : 200|8@1+ (1,0) [0|255] "" Gateway
+
+VAL_ 2147484672 Labelled 0 "None";
+
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_ "CANFD_BRS" ENUM "0","1";
+BA_ "VFrameFormat" BO_ 2589284365 15;
+BA_ "CANFD_BRS" BO_ 2589284365 1;
+BA_ "VFrameFormat" BO_ 2527679874 15;
+BA_ "VFrameFormat" BO_ 2147484672 15;
+BA_ "VFrameFormat" BO_ 2147484673 15;

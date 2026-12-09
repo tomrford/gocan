@@ -188,10 +188,12 @@ func TestMessageCodecLifecycle(t *testing.T) {
 	if !ok {
 		t.Fatal("WideData message was not resolved")
 	}
-	if _, err := wide.Encode(Values{"Payload": uint64(0)}); !errors.Is(err, ErrUnsupportedMessage) {
-		t.Fatalf("wide signal Encode error = %v", err)
+	// A signal wider than 64 bits is a byte array, not a number.
+	if _, err := wide.Encode(Values{"Payload": uint64(0)}); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("wide signal numeric Encode error = %v", err)
 	}
-	if payload, err := wide.EncodePayload(Values{"Payload": uint64(0)}); payload != nil || !errors.Is(err, ErrUnsupportedMessage) {
+	wideBytes := bytes.Repeat([]byte{0x5a}, 16)
+	if payload, err := wide.EncodePayload(Values{"Payload": wideBytes}); err != nil || !bytes.Equal(payload, wideBytes) {
 		t.Fatalf("wide signal EncodePayload = % x, %v", payload, err)
 	}
 }
