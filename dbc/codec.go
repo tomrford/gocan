@@ -366,15 +366,15 @@ func (message *Message) DecodePayload(payload []byte, name string) (any, error) 
 	if !ok {
 		return nil, fmt.Errorf("%w: message %q has no signal %q", ErrUnknownSignal, message.Name, name)
 	}
-	if err := codec.signalErr(message, index); err != nil {
-		return nil, err
-	}
 	active, err := codec.signalActiveInPayload(message, payload, index)
 	if err != nil {
 		return nil, err
 	}
 	if !active {
 		return nil, fmt.Errorf("%w: signal %q", ErrInactiveSignal, name)
+	}
+	if err := codec.signalErr(message, index); err != nil {
+		return nil, err
 	}
 	if !signalAvailable(message.Signals[index], len(payload)) {
 		return nil, fmt.Errorf("%w: signal %q is not present in the %d-byte payload", ErrFrameMismatch, name, len(payload))
@@ -555,7 +555,10 @@ func (codec *messageCodec) validateOverlaps(message *Message) error {
 	}
 	for left := range message.Signals {
 		for right := left + 1; right < len(message.Signals); right++ {
-			if !constraintsCompatible(codec.constraints[left], codec.constraints[right]) {
+			// A signal the codec refuses is never written, so its overlaps
+			// cannot make the rest of the message unwritable.
+			if codec.signalErrs[left] != nil || codec.signalErrs[right] != nil ||
+				!constraintsCompatible(codec.constraints[left], codec.constraints[right]) {
 				continue
 			}
 			a, b := masks[left], masks[right]
@@ -1023,17 +1026,15 @@ func writeSignalBytes(data []byte, signal Signal, value []byte) {
 
 func encodeSignalBytes(signal Signal, value any) ([]byte, error) {
 	length := int((signal.BitLength + 7) / 8)
-	data, ok := value.([]byte)
-	if !ok {
-		reflected := reflect.ValueOf(value)
-		if !reflected.IsValid() || reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array ||
-			reflected.Type().Elem().Kind() != reflect.Uint8 {
-			return nil, fmt.Errorf("byte-array value has type %T, want []byte", value)
-		}
-		data = make([]byte, reflected.Len())
-		for index := range data {
-			data[index] = byte(reflected.Index(index).Uint())
-		}
+	// Always copy: the value may share memory with the frame being patched.
+	reflected := reflect.ValueOf(value)
+	if !reflected.IsValid() || reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array ||
+		reflected.Type().Elem().Kind() != reflect.Uint8 {
+		return nil, fmt.Errorf("byte-array value has type %T, want []byte", value)
+	}
+	data := make([]byte, reflected.Len())
+	for index := range data {
+		data[index] = byte(reflected.Index(index).Uint())
 	}
 	if len(data) != length {
 		return nil, fmt.Errorf("byte-array value has %d bytes, want %d", len(data), length)

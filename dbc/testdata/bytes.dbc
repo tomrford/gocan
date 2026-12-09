@@ -22,7 +22,7 @@ BO_ 2147484672 Mixed: 64 Charger
  SG_ Selector M : 0|4@1+ (1,0) [0|15] "" Gateway
  SG_ Unaligned m1 : 4|100@1+ (1,0) [0|0] "" Gateway
  SG_ Motorola m1 : 111|128@0+ (1,0) [0|0] "" Gateway
- SG_ Scaled m2 : 8|200@1+ (2,0) [0|0] "" Gateway
+ SG_ Scaled m2 : 8|500@1+ (2,0) [0|0] "" Gateway
  SG_ Signed m3 : 8|96@1- (1,0) [0|0] "" Gateway
  SG_ Labelled m4 : 8|72@1+ (1,0) [0|0] "" Gateway
  SG_ Narrow : 504|8@1+ (1,0) [0|255] "" Gateway

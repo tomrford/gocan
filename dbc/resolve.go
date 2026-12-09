@@ -571,6 +571,11 @@ func validateSignalLayout(messageLength uint32, signal Signal) error {
 		return fmt.Errorf("bit length is zero")
 	}
 	messageBits := uint64(messageLength) * 8
+	// The codec addresses payload bits as uint32, which no CAN or J1939
+	// transport payload approaches.
+	if messageBits > 1<<32 {
+		messageBits = 1 << 32
+	}
 	switch signal.ByteOrder {
 	case LittleEndian:
 		end := uint64(signal.StartBit) + uint64(signal.BitLength)

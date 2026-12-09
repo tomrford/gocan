@@ -105,7 +105,7 @@ func TestByteArraySignalsThroughMF4(t *testing.T) {
 		// labelled ones are unsupported on their own path without disabling
 		// the rest of the message.
 		{mixed, dbc.Values{"Selector": 2, "Narrow": 0}, dbc.ErrUnsupportedSignal},
-		{mixed, dbc.Values{"Selector": 2, "Scaled": make([]byte, 25), "Narrow": 0}, dbc.ErrUnsupportedSignal},
+		{mixed, dbc.Values{"Selector": 2, "Scaled": make([]byte, 63), "Narrow": 0}, dbc.ErrUnsupportedSignal},
 		{mixed, dbc.Values{"Selector": 3, "Signed": make([]byte, 12), "Narrow": 0}, dbc.ErrUnsupportedSignal},
 		// Overlapping signals make a message unwritable even when the overlap
 		// lies beyond the first two 64-bit words of the wider signal.
@@ -119,8 +119,33 @@ func TestByteArraySignalsThroughMF4(t *testing.T) {
 	if err := mixed.Patch(&unchanged, dbc.Values{"Selector": 4}); !errors.Is(err, dbc.ErrUnsupportedSignal) || unchanged != mixedFrame {
 		t.Fatalf("Patch onto the Labelled path = %v", err)
 	}
-	if _, err := mixed.Decode(mixedFrame, "Scaled"); !errors.Is(err, dbc.ErrUnsupportedSignal) {
-		t.Fatalf("Decode Scaled error = %v", err)
+	// Scaled even overlaps Narrow on its own path without stopping path 1
+	// from encoding above, and it is unsupported only where it is active.
+	if _, err := mixed.Decode(mixedFrame, "Scaled"); !errors.Is(err, dbc.ErrInactiveSignal) {
+		t.Fatalf("Decode inactive Scaled error = %v", err)
+	}
+	scaledPath := mixedFrame
+	scaledPath.Data[0] = scaledPath.Data[0]&^0x0f | 2
+	if _, err := mixed.Decode(scaledPath, "Scaled"); !errors.Is(err, dbc.ErrUnsupportedSignal) {
+		t.Fatalf("Decode active Scaled error = %v", err)
+	}
+	if narrow, err := mixed.Decode(scaledPath, "Narrow"); err != nil || narrow != uint64(0xc3) {
+		t.Fatalf("Decode Narrow beside Scaled = %v, %v", narrow, err)
+	}
+
+	// A value sliced from the frame it patches is read before any bit moves,
+	// even when the signal's bits land after the ones they are read from.
+	shifted := mixedFrame
+	shifted.Data[12] &= 0x0f // keep the 100-bit value's unused nibble clear
+	source := slices.Clone(shifted.Data[:13])
+	if err := mixed.Patch(&shifted, dbc.Values{"Unaligned": shifted.Data[:13]}); err != nil {
+		t.Fatalf("Patch Unaligned from its own frame: %v", err)
+	}
+	if got := decodeBytes(t, mixed, shifted, "Unaligned"); !bytes.Equal(got, source) {
+		t.Fatalf("Patch Unaligned from its own frame = % x, want % x", got, source)
+	}
+	if shifted.Data[0]&0x0f != 1 || !bytes.Equal(shifted.Data[13:64], mixedFrame.Data[13:64]) {
+		t.Fatal("Patch Unaligned changed bits outside the signal")
 	}
 	if _, err := meter.SignalDecoder("MeterID"); !errors.Is(err, dbc.ErrUnsupportedSignal) {
 		t.Fatalf("numeric SignalDecoder for MeterID error = %v", err)
