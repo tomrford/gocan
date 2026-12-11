@@ -83,7 +83,10 @@ func compileSignalDecoder(message *Message, codec *messageCodec, index int) *Sig
 	if len(sig.Values) > 0 {
 		labels = make(map[int64]string, len(sig.Values))
 		for _, v := range sig.Values {
-			labels[v.Value] = v.Label
+			// Decode names a raw value described twice by its first label.
+			if _, seen := labels[v.Value]; !seen {
+				labels[v.Value] = v.Label
+			}
 		}
 	}
 
@@ -101,7 +104,9 @@ func (d *SignalDecoder) Signal() Signal {
 	return d.signal
 }
 
-// Label returns the declared VAL_ description for raw integer value raw, if any.
+// Label returns the declared VAL_ description for raw integer value raw, if
+// any. A raw value described more than once has the label declared first, the
+// one Decode returns.
 func (d *SignalDecoder) Label(raw int64) (string, bool) {
 	label, ok := d.labels[raw]
 	return label, ok
