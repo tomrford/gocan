@@ -3,6 +3,7 @@ package dbc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -162,6 +163,14 @@ func TestDropsDanglingRecordsWithDiagnostics(t *testing.T) {
 }
 
 func TestRejectsStructurallyUnsafeDatabases(t *testing.T) {
+	// Each signal selects the next, 17 multiplexers deep.
+	deep := "BU_: ECU\nBO_ 1 Deep: 8 ECU\n SG_ S0 M : 0|1@1+ (1,0) [0|0] \"\" ECU\n"
+	for i := 1; i <= 17; i++ {
+		deep += fmt.Sprintf(" SG_ S%d m0M : %d|1@1+ (1,0) [0|0] \"\" ECU\n", i, i)
+	}
+	for i := 1; i <= 17; i++ {
+		deep += fmt.Sprintf("SG_MUL_VAL_ 1 S%d S%d 0-0;\n", i, i-1)
+	}
 	tests := map[string]string{
 		"orphan signal":        "SG_ Value : 0|8@1+ (1,0) [0|1] \"\" ECU\n",
 		"legacy signal type":   "SGTYPE_ Old : 8@1+ (1,0) [0|1] \"\" 0;\n",
@@ -171,6 +180,7 @@ func TestRejectsStructurallyUnsafeDatabases(t *testing.T) {
 			" SG_ A M : 0|8@1+ (1,0) [0|0] \"\" ECU\n" +
 			" SG_ B M : 8|8@1+ (1,0) [0|0] \"\" ECU\n" +
 			" SG_ Value m1 : 16|8@1+ (1,0) [0|0] \"\" ECU\n",
+		"multiplexers nested 17 deep": deep,
 	}
 
 	for name, source := range tests {
