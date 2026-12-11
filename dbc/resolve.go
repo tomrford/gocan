@@ -2,6 +2,7 @@ package dbc
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -599,6 +600,11 @@ func validateSignalLayout(messageLength uint32, signal Signal) error {
 	}
 }
 
+// maxMultiplexDepth bounds how many multiplexers may gate one signal. Real
+// databases nest two or three levels; the bound keeps resolving and checking
+// each signal's multiplexing path a constant cost.
+const maxMultiplexDepth = 16
+
 func validateMultiplexGraph(message Message) error {
 	selectors := make(map[string]string)
 	for _, signal := range message.Signals {
@@ -607,12 +613,20 @@ func validateMultiplexGraph(message Message) error {
 		}
 	}
 	for start := range selectors {
-		seen := make(map[string]struct{})
-		for current := start; current != ""; current = selectors[current] {
-			if _, exists := seen[current]; exists {
-				return fmt.Errorf("multiplexer cycle includes signal %q", current)
+		path := make([]string, 0, maxMultiplexDepth)
+		for current := start; ; {
+			selector, gated := selectors[current]
+			if !gated {
+				break
 			}
-			seen[current] = struct{}{}
+			if selector == start || slices.Contains(path, selector) {
+				return fmt.Errorf("multiplexer cycle includes signal %q", selector)
+			}
+			if len(path) == maxMultiplexDepth {
+				return fmt.Errorf("signal %q is nested under more than %d multiplexers", start, maxMultiplexDepth)
+			}
+			path = append(path, selector)
+			current = selector
 		}
 	}
 	return nil
