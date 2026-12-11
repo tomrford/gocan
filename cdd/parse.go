@@ -10,6 +10,10 @@ import (
 
 const maxRecordNesting = 256
 
+// maxRecordItems bounds how many fields, field groups and shared-DID
+// references one record may expand to, however often it reuses a shared DID.
+const maxRecordItems = 1 << 18
+
 func (resolver *resolver) resolveRecord(name string, instance, classTemplate *element, componentID string) (*Record, error) {
 	dataProxy, err := resolver.dataProxy(classTemplate, componentID)
 	if err != nil {
@@ -74,7 +78,8 @@ func (resolver *resolver) dataProxy(classTemplate *element, componentID string) 
 func (resolver *resolver) resolveFields(container *element) ([]Field, uint32, uint32, error) {
 	var fields []Field
 	var offset uint64
-	if err := resolver.appendFields(container, &fields, &offset, make(map[string]struct{}), 0); err != nil {
+	budget := maxRecordItems
+	if err := resolver.appendFields(container, &fields, &offset, make(map[string]struct{}), 0, &budget); err != nil {
 		return nil, 0, 0, err
 	}
 	maximum := offset
@@ -94,20 +99,23 @@ func (resolver *resolver) appendFields(
 	offset *uint64,
 	activeReferences map[string]struct{},
 	depth int,
+	budget *int,
 ) error {
 	if depth > maxRecordNesting {
 		return sourceError(resolver.name, unsupportedf("data record exceeds the supported nesting depth of %d", maxRecordNesting))
 	}
 	for _, item := range record.children {
-		if length := len(*fields); length > 0 && (*fields)[length-1].Variable != nil {
-			switch item.name {
-			case "NAME", "QUAL", "DESC":
-			default:
-				return sourceError(resolver.name, unsupportedf("variable-length field %q is followed by %s", (*fields)[length-1].Name, item.name))
-			}
-		}
 		switch item.name {
 		case "NAME", "QUAL", "DESC":
+			continue
+		}
+		if length := len(*fields); length > 0 && (*fields)[length-1].Variable != nil {
+			return sourceError(resolver.name, unsupportedf("variable-length field %q is followed by %s", (*fields)[length-1].Name, item.name))
+		}
+		if err := resolver.spend(budget, 1); err != nil {
+			return err
+		}
+		switch item.name {
 		case "DATAOBJ":
 			field, err := resolver.resolveField(item, uint32(*offset))
 			if err != nil {
@@ -125,6 +133,9 @@ func (resolver *resolver) appendFields(
 			}
 			*offset += gap
 		case "STRUCT":
+			if err := resolver.spend(budget, len(item.children)); err != nil {
+				return err
+			}
 			if err := resolver.appendBitfield(item, fields, offset); err != nil {
 				return err
 			}
@@ -143,9 +154,13 @@ func (resolver *resolver) appendFields(
 			}
 			start := len(*fields)
 			activeReferences[reference] = struct{}{}
-			err := resolver.appendFields(structure, fields, offset, activeReferences, depth+1)
+			err := resolver.appendFields(structure, fields, offset, activeReferences, depth+1, budget)
 			delete(activeReferences, reference)
 			if err != nil {
+				return err
+			}
+			// Each field the reference expanded to gains two groups.
+			if err := resolver.spend(budget, 2*(len(*fields)-start)); err != nil {
 				return err
 			}
 			prependGroup((*fields)[start:], metadata(shared))
@@ -156,6 +171,14 @@ func (resolver *resolver) appendFields(
 		if *offset > math.MaxUint32 {
 			return sourceError(resolver.name, unsupportedf("data record exceeds the supported bit length"))
 		}
+	}
+	return nil
+}
+
+// spend takes items from a record's expansion budget, failing once it runs out.
+func (resolver *resolver) spend(budget *int, items int) error {
+	if *budget -= items; *budget < 0 {
+		return sourceError(resolver.name, unsupportedf("data record expands to more than %d items", maxRecordItems))
 	}
 	return nil
 }
