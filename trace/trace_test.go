@@ -46,7 +46,7 @@ BO_ 2364540158 EEC1: 8 ECU
 BO_ 2566834942 LongJ1939: 16 ECU
  SG_ Value : 0|8@1+ (1,0) [0|255] "" ECU
 
-VAL_ 256 State 0 "Off" 1 "Precharge" 2 "Active" ;
+VAL_ 256 State 0 "Off" 1 "Precharge" 2 "Active" 2 "Running" ;
 
 BA_DEF_ "ProtocolType" STRING ;
 BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD" ;
@@ -237,13 +237,17 @@ func TestTraceImportAndDBCSeriesEndToEnd(t *testing.T) {
 				[]float64{-10.0},
 			)
 
-			// Verify SignalDecoder numeric + VAL_ label lookup.
+			// Verify SignalDecoder numeric + VAL_ label lookup. Raw 2 is
+			// described twice; Label names it as Decode does, by the first.
 			stateDec, err := packMsg.SignalDecoder("State")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if lbl, ok := stateDec.Label(2); !ok || lbl != "Active" {
 				t.Fatalf("Label(2) = (%q, %t), want (Active, true)", lbl, ok)
+			}
+			if decoded, err := packMsg.DecodePayload([]byte{1, 2}, "State"); err != nil || decoded != "Active" {
+				t.Fatalf("DecodePayload State raw 2 = (%v, %v), want (Active, nil)", decoded, err)
 			}
 
 			// 2. Tx-only ControlCmd decoded cleanly with zero Direction.
