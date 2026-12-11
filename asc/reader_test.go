@@ -17,8 +17,10 @@ func TestWriterReaderRoundTrip(t *testing.T) {
 	time.Local = time.FixedZone("TEST", -4*3600)
 	t.Cleanup(func() { time.Local = originalLocal })
 
-	// ASC header date has millisecond resolution; offsets have microsecond resolution.
-	start := time.Date(2026, time.August, 1, 12, 34, 56, 789_000_000, time.UTC)
+	// ASC header date has millisecond resolution; offsets have microsecond
+	// resolution. A start between milliseconds must still read back exactly.
+	start := time.Date(2026, time.August, 1, 12, 34, 56, 789_400_000, time.UTC)
+	headerStart := start.Truncate(time.Millisecond)
 	src := gocan.NewCapture()
 
 	classic, err := gocan.NewFrame(0x123, []byte{0xaa, 0xbb}, 0)
@@ -99,8 +101,8 @@ func TestWriterReaderRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("asc.Load: %v", err)
 	}
-	if !meta.HasStartTime || !meta.StartTime.Equal(start) {
-		t.Fatalf("StartTime = (%v, %t), want (%v, true)", meta.StartTime, meta.HasStartTime, start)
+	if !meta.HasStartTime || !meta.StartTime.Equal(headerStart) {
+		t.Fatalf("StartTime = (%v, %t), want (%v, true)", meta.StartTime, meta.HasStartTime, headerStart)
 	}
 	if !slices.Equal(meta.Buses, []gocan.BusID{1, 2}) {
 		t.Fatalf("Buses = %v, want [1 2]", meta.Buses)
