@@ -137,6 +137,34 @@ func TestMessageCodecLifecycle(t *testing.T) {
 	}
 	assertDecoded(t, floatStatus, floatFrame, "Ratio", 0.25)
 
+	// A declared limit encodes even when its raw value does not scale back
+	// exactly (1023*0.1 is 102.30000000000001), and a decoded value encodes
+	// back to the same bits.
+	gauge, ok := db.MessageByName("Gauge")
+	if !ok {
+		t.Fatal("Gauge message was not resolved")
+	}
+	gaugeFrame, err := gauge.Encode(Values{"Level": 102.3, "Ratio": 2.55})
+	if err != nil {
+		t.Fatalf("Encode Gauge at its declared maxima: %v", err)
+	}
+	wantGaugeData := [gocan.MaxDataLength]byte{0xff, 0x03, 0xff}
+	if gaugeFrame.Data != wantGaugeData {
+		t.Fatalf("encoded Gauge data = % x, want % x", gaugeFrame.Data[:3], wantGaugeData[:3])
+	}
+	for _, name := range []string{"Level", "Ratio"} {
+		decoded, err := gauge.Decode(gaugeFrame, name)
+		if err != nil {
+			t.Fatalf("Decode Gauge %s: %v", name, err)
+		}
+		if err := gauge.Patch(&gaugeFrame, Values{name: decoded}); err != nil || gaugeFrame.Data != wantGaugeData {
+			t.Fatalf("Patch Gauge %s with its decoded value %v = % x, %v; want % x", name, decoded, gaugeFrame.Data[:3], err, wantGaugeData[:3])
+		}
+	}
+	if _, err := gauge.Encode(Values{"Level": 102.4, "Ratio": 0.0}); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("Encode Gauge Level one step above its maximum error = %v", err)
+	}
+
 	signedStatus, ok := db.MessageByName("SignedStatus")
 	if !ok {
 		t.Fatal("SignedStatus message was not resolved")
