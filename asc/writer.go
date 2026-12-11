@@ -198,7 +198,11 @@ func (writer *Writer) writeRecord(timestamp time.Time, buf []byte) error {
 }
 
 func (writer *Writer) writeHeader(timestamp time.Time) error {
-	formatted := timestamp.In(time.Local).Format("Mon Jan 02 15:04:05.000 2006")
+	// A reader anchors every record offset to the header date, which has
+	// millisecond resolution, so offsets are measured from the start as the
+	// header writes it rather than from the first record.
+	start := timestamp.Truncate(time.Millisecond)
+	formatted := start.In(time.Local).Format("Mon Jan 02 15:04:05.000 2006")
 	if _, err := fmt.Fprintf(
 		writer.output,
 		"date %s\nbase hex timestamps absolute\ninternal events logged\nBegin Triggerblock %s\n 0.000000 Start of measurement\n",
@@ -208,7 +212,7 @@ func (writer *Writer) writeHeader(timestamp time.Time) error {
 		return err
 	}
 	writer.started = true
-	writer.start = timestamp
+	writer.start = start
 	writer.last = timestamp
 	return nil
 }
