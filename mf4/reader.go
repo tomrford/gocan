@@ -1115,8 +1115,9 @@ func parseGocanMarker(name, comment string, ts time.Time) (gocan.Event, string, 
 	tail := strings.TrimSpace(rest[i:])
 
 	var label, kindText string
-	for _, kindText = range []string{"controller state", "error observation", "receive overrun"} {
-		if label, ok = strings.CutSuffix(tail, kindText); ok {
+	for _, kind := range []string{"controller state", "error observation", "receive overrun"} {
+		if before, found := strings.CutSuffix(tail, kind); found {
+			label, kindText = before, kind
 			break
 		}
 	}
