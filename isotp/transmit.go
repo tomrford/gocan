@@ -62,15 +62,20 @@ func (link *Link) transmit(ctx context.Context, transmission transmission, repos
 	return nil
 }
 
+// waitFlowControl waits for the peer's Flow Control, ignoring Single, First and
+// Consecutive Frames meanwhile. Only a Wait restarts the flow-control timeout.
 func (link *Link) waitFlowControl(ctx context.Context) (pdu, error) {
 	waitFrames := 0
 	for {
-		control, err := link.nextPDUWithTimeout(ctx, link.flowControlTimeout, ErrFlowControlTimeout)
+		frame, err := link.awaitFrame(ctx, link.flowControlTimeout, ErrFlowControlTimeout, func(kind frameType) bool {
+			return kind == frameSingle || kind == frameFirst || kind == frameConsecutive
+		})
 		if err != nil {
 			return pdu{}, err
 		}
-		if control.kind != frameFlowControl {
-			return pdu{}, fmt.Errorf("%w: expected Flow Control, got frame type %#x", ErrProtocol, control.kind)
+		control, err := parseFrame(frame)
+		if err != nil {
+			return pdu{}, err
 		}
 
 		switch control.flowStatus {
@@ -91,17 +96,29 @@ func (link *Link) sendFrame(ctx context.Context, frame gocan.Frame) error {
 	return gocan.Send(ctx, link.bus, frame, link.transmitRetryTimeout)
 }
 
-func (link *Link) nextPDUWithTimeout(ctx context.Context, timeout time.Duration, timeoutError error) (pdu, error) {
-	waitContext, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	frame, err := link.nextFrame(waitContext)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return pdu{}, timeoutError
-		}
-		return pdu{}, err
+// awaitFrame returns the next frame on the receive identifier whose announced
+// type ignore does not match. Ignored frames are skipped before validation and
+// do not restart timeout, a positive limit within ctx whose expiry returns
+// timeoutError. A frame too short to announce a type is never ignored.
+func (link *Link) awaitFrame(ctx context.Context, timeout time.Duration, timeoutError error, ignore func(frameType) bool) (gocan.Frame, error) {
+	waitContext := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		waitContext, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-	return parseFrame(frame.Frame)
+	for {
+		frame, err := link.nextFrame(waitContext)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return gocan.Frame{}, timeoutError
+			}
+			return gocan.Frame{}, err
+		}
+		if kind, ok := announcedType(frame.Frame); !ok || !ignore(kind) {
+			return frame.Frame, nil
+		}
+	}
 }
 
 func waitContext(ctx context.Context, duration time.Duration) error {
