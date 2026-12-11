@@ -29,7 +29,9 @@ const (
 )
 
 var (
-	// ErrProtocol identifies malformed or unexpected ISO-TP traffic.
+	// ErrProtocol identifies malformed ISO-TP traffic, a Consecutive Frame out
+	// of sequence, or a reserved frame type. Frames that no operation awaits are
+	// ignored rather than reported; see Receive.
 	ErrProtocol = errors.New("isotp: protocol error")
 	// ErrExchangeClosed identifies an operation on a closed Exchange, and is the
 	// error reported to a Next call that Close cancelled.
@@ -209,7 +211,9 @@ func New(bus gocan.Bus, config Config) (*Link, error) {
 
 // Send transmits one complete ISO-TP payload and returns when the local bus has
 // accepted every frame. This does not confirm delivery to the peer. The Link is
-// free again once Send returns.
+// free again once Send returns. While a segmented payload waits for Flow
+// Control, other frames on the receive identifier are ignored and do not
+// restart the flow-control timeout.
 //
 // A segmented payload additionally repositions the receive position so that
 // only Flow Control sent in reply to this payload can satisfy it.
@@ -238,6 +242,13 @@ func (link *Link) Send(ctx context.Context, payload []byte) error {
 
 // Receive waits for and reassembles the next complete ISO-TP payload sent to
 // this link, advancing its receive position.
+//
+// As ISO 15765-2 handles unexpected frames, a Consecutive Frame or Flow Control
+// that arrives before a Single or First Frame is ignored, and so is a Flow
+// Control during a segmented payload, without restarting the consecutive-frame
+// timeout. A Single or First Frame during a segmented payload abandons it, and
+// the payload that frame starts is the one returned. Exchange.Next does the
+// same.
 func (link *Link) Receive(ctx context.Context) ([]byte, error) {
 	if err := link.acquire(ctx, link.receiving); err != nil {
 		return nil, err

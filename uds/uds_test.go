@@ -70,10 +70,14 @@ func TestClientExchangeLifecycle(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		requests := gocan.FrameKey{Bus: ecuBus.ID(), ID: 0x7e0, Direction: gocan.DirectionReceive}
 		responseData := bytes.Repeat([]byte{0x5a}, 80)
+		record := bytes.Repeat([]byte{0x5a}, 20)
 		steps := []struct {
 			name      string
 			request   []byte
+			interject []byte   // raw ECU frame sent between the request's First Frame and its Flow Control
+			raw       [][]byte // raw ECU frames sent after the request, before the responses
 			responses [][]byte
 			mode      string
 			want      []byte
@@ -86,6 +90,15 @@ func TestClientExchangeLifecycle(t *testing.T) {
 		}{
 			{name: "segmented DID", request: []byte{0x22, 0xf1, 0x90}, responses: [][]byte{{0x7f, 0x22, 0x78}, append([]byte{0x62}, responseData...)}, want: responseData},
 			{name: "rejected routine", request: []byte{0x31, 1, 0x12, 0x34}, responses: [][]byte{{0x7f, 0x31, 0x22}}, nrc: 0x22},
+			// Frames that nothing awaits are ignored: a Consecutive Frame and a
+			// Flow Control before a reply, and a Consecutive Frame while the
+			// tester awaits Flow Control for a segmented request.
+			{name: "stray frames before a reply", request: []byte{0x22, 0xf1, 0x87}, raw: [][]byte{{0x21, 0x41}, {0x30, 0, 0}}, responses: [][]byte{{0x62, 0xf1, 0x87, 1}}, want: []byte{0xf1, 0x87, 1}},
+			{name: "stray frame before Flow Control", request: append([]byte{0x2e, 0xf1, 0x90}, record...), interject: []byte{0x21, 0x99}, responses: [][]byte{{0x6e, 0xf1, 0x90}}, want: []byte{0xf1, 0x90}},
+			// A Single Frame during a segmented reply replaces it. The tester's
+			// Flow Control for the abandoned reply then reaches the ECU link,
+			// which ignores it while it waits for the next request.
+			{name: "reply interrupted by a Single Frame", request: []byte{0x22, 0xf1, 0x88}, raw: [][]byte{{0x10, 0x0a, 0x62, 0xf1, 0x88, 1, 2, 3}, {0x03, 0x7f, 0x22, 0x31}}, nrc: 0x31},
 			{name: "send-only tester", request: []byte{0x3e, 0x80}, mode: "send", timeout: 100 * time.Millisecond},
 			{name: "pending session timeout", request: []byte{0x10, 3}, responses: [][]byte{{0x7f, 0x10, 0x78}}, kind: uds.ErrP2StarTimeout},
 			{name: "reset after timeout", request: []byte{0x11, 1}, responses: [][]byte{{0x51, 1}}, want: []byte{1}},
@@ -117,7 +130,17 @@ func TestClientExchangeLifecycle(t *testing.T) {
 				defer cancelCall()
 				serverResult := make(chan error, 1)
 				go func() {
-					serverErr := receiveRequest(ctx, ecuLink, step.request)
+					var serverErr error
+					if step.interject != nil {
+						// Wait for the request's First Frame without consuming it,
+						// so the ECU link answers it with Flow Control afterwards.
+						if _, _, serverErr = capture.Next(ctx, requests, ecuLink.Cursor()); serverErr == nil {
+							serverErr = ecuBus.Send(ctx, ecuFrame(t, step.interject))
+						}
+					}
+					if serverErr == nil {
+						serverErr = receiveRequest(ctx, ecuLink, step.request)
+					}
 					if serverErr == nil && step.mode != "send" && client.RetentionCursor() == capture.End() {
 						t.Errorf("%s: active exchange did not retain its response boundary", step.name)
 					}
@@ -126,6 +149,16 @@ func TestClientExchangeLifecycle(t *testing.T) {
 					}
 					if step.partial && serverErr == nil {
 						serverErr = ecuBus.Send(ctx, gocan.Frame{ID: 0x7e8, DLC: 8, Data: [64]byte{0x10, 8, 0x51, 1}})
+					}
+					for _, data := range step.raw {
+						if serverErr == nil {
+							serverErr = ecuBus.Send(ctx, ecuFrame(t, data))
+						}
+						// After a First Frame, wait for the tester's Flow Control,
+						// without consuming it, so the frames keep one order.
+						if serverErr == nil && data[0]>>4 == 1 {
+							_, _, serverErr = capture.Next(ctx, requests, ecuLink.Cursor())
+						}
 					}
 					for _, reply := range step.responses {
 						if serverErr == nil {
@@ -235,6 +268,14 @@ func TestClientExchangeLifecycle(t *testing.T) {
 			}
 		}
 	})
+}
+
+func ecuFrame(t *testing.T, data []byte) gocan.Frame {
+	frame, err := gocan.NewFrame(0x7e8, data, 0)
+	if err != nil {
+		t.Error(err)
+	}
+	return frame
 }
 
 type flowControlBus struct {
