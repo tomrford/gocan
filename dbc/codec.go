@@ -767,16 +767,10 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 	if err != nil {
 		return 0, err
 	}
-	if err := validatePhysical(signal, physical); err != nil {
+	if err := validateScaled(signal, physical); err != nil {
 		return 0, err
 	}
-	raw, err := scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
-	if err != nil {
-		return 0, err
-	}
-	// Quantization can move a boundary value across the declared range, so the
-	// value that reaches the wire is validated again.
-	return validateIntegerRaw(signal, raw)
+	return scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
 }
 
 func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
@@ -789,15 +783,28 @@ func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
 	return scalar.DecodeLinear(signal.BitLength, signal.Signed, raw, signal.Factor, signal.Offset, choices, true)
 }
 
-func validateIntegerRaw(signal Signal, raw uint64) (uint64, error) {
-	physical := float64(raw)*signal.Factor + signal.Offset
-	if signal.Signed {
-		physical = float64(scalar.DecodeSigned(signal.BitLength, raw))*signal.Factor + signal.Offset
+// validateScaled checks a physical value bound for a scaled integer signal.
+// The declared limits bound the value as it is encoded, so they are compared
+// in raw steps, rounded as LinearRaw rounds: there a limit such as 102.3 at a
+// factor of 0.1 is exactly 1023, which it is not once scaled back.
+func validateScaled(signal Signal, physical float64) error {
+	if math.IsNaN(physical) || math.IsInf(physical, 0) {
+		return fmt.Errorf("physical value must be finite")
 	}
-	if err := validatePhysical(signal, physical); err != nil {
-		return 0, err
+	if signal.Minimum == 0 && signal.Maximum == 0 {
+		return nil
 	}
-	return raw, nil
+	step := func(value float64) float64 {
+		return math.Round((value - signal.Offset) / signal.Factor)
+	}
+	raw, low, high := step(physical), step(signal.Minimum), step(signal.Maximum)
+	if low > high {
+		low, high = high, low
+	}
+	if raw < low || raw > high {
+		return fmt.Errorf("physical value %v is outside [%v, %v]", physical, signal.Minimum, signal.Maximum)
+	}
+	return nil
 }
 
 func validatePhysical(signal Signal, value float64) error {
