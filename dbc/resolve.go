@@ -2,6 +2,7 @@ package dbc
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,7 +105,7 @@ func (r *resolver) resolveMessages() error {
 			Extended:     extended,
 			Name:         raw.name,
 			Length:       raw.length,
-			Transmitters: appendUnique(nil, raw.transmitter),
+			Transmitters: appendNode(nil, raw.transmitter),
 		}
 		signalIndexes := make(map[string]int, len(raw.signals))
 		signalPositions := make(map[string]Position, len(raw.signals))
@@ -129,7 +130,7 @@ func (r *resolver) resolveMessages() error {
 				Minimum:       rawSignal.minimum,
 				Maximum:       rawSignal.maximum,
 				Unit:          rawSignal.unit,
-				Receivers:     append([]string(nil), rawSignal.receivers...),
+				Receivers:     appendNodes(nil, rawSignal.receivers),
 				IsMultiplexer: isMultiplexer,
 			}
 			if err := validateSignalLayout(message.Length, signal); err != nil {
@@ -260,7 +261,7 @@ func (r *resolver) resolveTransmitters() error {
 			continue
 		}
 		for _, transmitter := range raw.transmitters {
-			message.Transmitters = appendUnique(message.Transmitters, transmitter)
+			message.Transmitters = appendNode(message.Transmitters, transmitter)
 		}
 	}
 	return nil
@@ -759,16 +760,26 @@ func validateFrameFormat(message Message) error {
 	return nil
 }
 
-func appendUnique(values []string, value string) []string {
-	if value == "" {
-		return values
+// noNode is the name DBC writes where a message has no transmitter or a signal
+// has no receiver. Parse reads it as no node.
+const noNode = "Vector__XXX"
+
+// appendNode appends a transmitter node once, skipping the noNode placeholder.
+func appendNode(nodes []string, node string) []string {
+	if node == "" || node == noNode || slices.Contains(nodes, node) {
+		return nodes
 	}
-	for _, existing := range values {
-		if existing == value {
-			return values
+	return append(nodes, node)
+}
+
+// appendNodes appends receiver nodes in order, skipping the noNode placeholder.
+func appendNodes(nodes, receivers []string) []string {
+	for _, node := range receivers {
+		if node != noNode {
+			nodes = append(nodes, node)
 		}
 	}
-	return append(values, value)
+	return nodes
 }
 
 func scopeName(scope AttributeScope) string {

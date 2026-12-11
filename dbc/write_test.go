@@ -23,6 +23,25 @@ func TestWriteRoundTrip(t *testing.T) {
 			}
 			assertEquivalent(t, original, reparsed)
 
+			// Vector__XXX stands for no node: it parses to no transmitter or
+			// receiver, and is written back where DBC requires a name.
+			if fixture == "roundtrip" {
+				nameless, _ := original.MessageByName("Nameless")
+				wide, _ := original.MessageByName("Wide")
+				bigEndian, _ := wide.SignalByName("BigEndian")
+				if len(nameless.Transmitters) != 0 || len(bigEndian.Receivers) != 0 {
+					t.Fatalf("placeholder nodes: Nameless transmitters %q, BigEndian receivers %q; want none", nameless.Transmitters, bigEndian.Receivers)
+				}
+				for _, line := range []string{
+					"BO_ 1792 Nameless: 0 Vector__XXX\n",
+					" SG_ BigEndian : 151|12@0- (-0.125,0.0625) [-256|256] \"°C\" Vector__XXX\n",
+				} {
+					if !strings.Contains(written.String(), line) {
+						t.Fatalf("written database lacks %q:\n%s", line, written.String())
+					}
+				}
+			}
+
 			// Records the model drops stay dropped; everything written is
 			// understood, so only diagnostics about kept content recur.
 			if fixture == "dropped" {
