@@ -30,7 +30,7 @@ BO_ 2550136832 Wide: 64 Inverter
  SG_ Huge : 16|32@1+ (1000000,-1e+15) [-1e+15|4.294967295e+15] "W" Tester
  SG_ Single : 48|32@1- (1,0) [-3.4e+38|3.4e+38] "" Tester
  SG_ Double : 80|64@1- (1,0) [0|0] "" Tester
- SG_ BigEndian : 151|12@0- (-0.125,0.0625) [-256|256] "°C"
+ SG_ BigEndian : 151|12@0- (-0.125,0.0625) [-256|256] "°C" Vector__XXX
 
 BO_ 2566844160 Diagnostic: 8 Tester
  SG_ Code : 7|16@0+ (1,0) [0|65535] "" Gateway
