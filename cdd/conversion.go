@@ -15,7 +15,7 @@ import (
 func parseConversion(comp *element, signed bool) (*LinearConversion, error) {
 	parameters := [3]float64{0, 0, 1}
 	for index, name := range []string{"f", "o", "div"} {
-		value, present := comp.lookup(name)
+		value, present := comp.Lookup(name)
 		if !present {
 			if name == "div" {
 				continue
@@ -41,7 +41,7 @@ func parseConversion(comp *element, signed bool) (*LinearConversion, error) {
 		name        string
 		destination **uint64
 	}{{"s", &conversion.minimum}, {"e", &conversion.maximum}} {
-		if value, present := comp.lookup(bound.name); present {
+		if value, present := comp.Lookup(bound.name); present {
 			var key uint64
 			var err error
 			if signed {
