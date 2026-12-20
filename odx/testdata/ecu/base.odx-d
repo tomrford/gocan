@@ -1,0 +1,1072 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ODX MODEL-VERSION="2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <DIAG-LAYER-CONTAINER ID="dlc_base">
+    <SHORT-NAME>InverterContainer</SHORT-NAME>
+    <ECU-SHARED-DATAS>
+      <ECU-SHARED-DATA ID="esd_shared">
+        <SHORT-NAME>Shared_Types</SHORT-NAME>
+        <DIAG-DATA-DICTIONARY-SPEC>
+          <DATA-OBJECT-PROPS>
+            <!-- Overrides BaseVariant's DOP_TempScale with finer 0.1 degC resolution -->
+            <DATA-OBJECT-PROP ID="dop_temp_shared">
+              <SHORT-NAME>DOP_TempScale</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>LINEAR</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>0</LOWER-LIMIT>
+                      <UPPER-LIMIT>2500</UPPER-LIMIT>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR>
+                          <V>-400</V>
+                          <V>1</V>
+                        </COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR>
+                          <V>10</V>
+                        </COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+              <UNIT-SNREF SHORT-NAME="Celsius"/>
+            </DATA-OBJECT-PROP>
+          </DATA-OBJECT-PROPS>
+        </DIAG-DATA-DICTIONARY-SPEC>
+      </ECU-SHARED-DATA>
+    </ECU-SHARED-DATAS>
+
+    <BASE-VARIANTS>
+      <BASE-VARIANT ID="bv_inverter">
+        <SHORT-NAME>Inverter_Base</SHORT-NAME>
+        <LONG-NAME>Traction Inverter Base Variant</LONG-NAME>
+        <DESC><p>Base diagnostic description for traction inverter ECUs.</p><p>Supports UDS over CAN FD.</p></DESC>
+
+        <FUNCT-CLASSS>
+          <FUNCT-CLASS ID="fc_ident"><SHORT-NAME>Identification</SHORT-NAME></FUNCT-CLASS>
+          <FUNCT-CLASS ID="fc_meas"><SHORT-NAME>Measurements</SHORT-NAME></FUNCT-CLASS>
+          <FUNCT-CLASS ID="fc_ctrl"><SHORT-NAME>Control</SHORT-NAME></FUNCT-CLASS>
+        </FUNCT-CLASSS>
+
+        <DIAG-DATA-DICTIONARY-SPEC>
+          <DATA-OBJECT-PROPS>
+            <DATA-OBJECT-PROP ID="dop_session">
+              <SHORT-NAME>DOP_Session</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>TEXTTABLE</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>1</LOWER-LIMIT>
+                      <UPPER-LIMIT>1</UPPER-LIMIT>
+                      <COMPU-CONST><VT>Default</VT></COMPU-CONST>
+                    </COMPU-SCALE>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>2</LOWER-LIMIT>
+                      <UPPER-LIMIT>2</UPPER-LIMIT>
+                      <COMPU-CONST><VT>Programming</VT></COMPU-CONST>
+                    </COMPU-SCALE>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>3</LOWER-LIMIT>
+                      <UPPER-LIMIT>3</UPPER-LIMIT>
+                      <COMPU-CONST><VT>Extended</VT></COMPU-CONST>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>8</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UNICODE2STRING"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_u16_be">
+              <SHORT-NAME>DOP_U16_BE</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_vin">
+              <SHORT-NAME>DOP_VIN</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_ASCIISTRING">
+                <BIT-LENGTH>136</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UNICODE2STRING"/>
+            </DATA-OBJECT-PROP>
+
+            <!-- Overridden by Shared_Types ECU-SHARED-DATA -->
+            <DATA-OBJECT-PROP ID="dop_temp_base">
+              <SHORT-NAME>DOP_TempScale</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>LINEAR</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>0</LOWER-LIMIT>
+                      <UPPER-LIMIT>255</UPPER-LIMIT>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR>
+                          <V>-40</V>
+                          <V>1</V>
+                        </COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR>
+                          <V>1</V>
+                        </COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+              <UNIT-REF ID-REF="unit_degc"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_current_le">
+              <SHORT-NAME>DOP_Current_LE</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>LINEAR</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>-1000</LOWER-LIMIT>
+                      <UPPER-LIMIT>1000</UPPER-LIMIT>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR>
+                          <V>0</V>
+                          <V>0.25</V>
+                        </COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR>
+                          <V>1</V>
+                        </COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_INT32" IS-HIGHLOW-BYTE-ORDER="false">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+              <UNIT-REF ID-REF="unit_amp"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_soc_scale">
+              <SHORT-NAME>DOP_SoC</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>SCALE-LINEAR</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>0</LOWER-LIMIT>
+                      <UPPER-LIMIT>100</UPPER-LIMIT>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR>
+                          <V>0</V>
+                          <V>0.5</V>
+                        </COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR>
+                          <V>1</V>
+                        </COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>100</LOWER-LIMIT>
+                      <UPPER-LIMIT>200</UPPER-LIMIT>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR>
+                          <V>-50</V>
+                          <V>1</V>
+                        </COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR>
+                          <V>1</V>
+                        </COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>8</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_health_text">
+              <SHORT-NAME>DOP_HealthText</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>TEXTTABLE</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>0</LOWER-LIMIT>
+                      <UPPER-LIMIT>0</UPPER-LIMIT>
+                      <COMPU-CONST><VT>OK</VT></COMPU-CONST>
+                    </COMPU-SCALE>
+                    <COMPU-SCALE>
+                      <LOWER-LIMIT>1</LOWER-LIMIT>
+                      <UPPER-LIMIT>2</UPPER-LIMIT>
+                      <COMPU-INVERSE-VALUE><V>2</V></COMPU-INVERSE-VALUE>
+                      <COMPU-CONST><VT>Degraded</VT></COMPU-CONST>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                  <COMPU-DEFAULT-VALUE><VT>Fault</VT></COMPU-DEFAULT-VALUE>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>8</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UNICODE2STRING"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_flag3">
+              <SHORT-NAME>DOP_Flag3</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>3</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_flag5">
+              <SHORT-NAME>DOP_Flag5</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>5</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_le_bits10">
+              <SHORT-NAME>DOP_LE_Bits10</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32" IS-HIGHLOW-BYTE-ORDER="false">
+                <BIT-LENGTH>10</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_f32_be">
+              <SHORT-NAME>DOP_F32_BE</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_FLOAT32">
+                <BIT-LENGTH>32</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_bytes2">
+              <SHORT-NAME>DOP_Bytes2</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_BYTEFIELD">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_BYTEFIELD"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_var_utf8">
+              <SHORT-NAME>DOP_VarUTF8</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="MIN-MAX-LENGTH-TYPE" BASE-DATA-TYPE="A_UTF8STRING" TERMINATION="END-OF-PDU">
+                <MIN-LENGTH>1</MIN-LENGTH>
+                <MAX-LENGTH>32</MAX-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UNICODE2STRING"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_zero_ascii">
+              <SHORT-NAME>DOP_ZeroASCII</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="MIN-MAX-LENGTH-TYPE" BASE-DATA-TYPE="A_ASCIISTRING" TERMINATION="ZERO">
+                <MIN-LENGTH>0</MIN-LENGTH>
+                <MAX-LENGTH>16</MAX-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UNICODE2STRING"/>
+            </DATA-OBJECT-PROP>
+
+            <DATA-OBJECT-PROP ID="dop_u8">
+              <SHORT-NAME>DOP_U8</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>8</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+
+            <!-- Unsupported RAT-FUNC for diagnostic coverage -->
+            <DATA-OBJECT-PROP ID="dop_ratfunc">
+              <SHORT-NAME>DOP_RatFunc</SHORT-NAME>
+              <COMPU-METHOD>
+                <CATEGORY>RAT-FUNC</CATEGORY>
+                <COMPU-INTERNAL-TO-PHYS>
+                  <COMPU-SCALES>
+                    <COMPU-SCALE>
+                      <COMPU-RATIONAL-COEFFS>
+                        <COMPU-NUMERATOR><V>0</V><V>1</V></COMPU-NUMERATOR>
+                        <COMPU-DENOMINATOR><V>10</V></COMPU-DENOMINATOR>
+                      </COMPU-RATIONAL-COEFFS>
+                    </COMPU-SCALE>
+                  </COMPU-SCALES>
+                </COMPU-INTERNAL-TO-PHYS>
+              </COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_FLOAT32"/>
+            </DATA-OBJECT-PROP>
+          </DATA-OBJECT-PROPS>
+
+          <STRUCTURES>
+            <STRUCTURE ID="struct_telemetry">
+              <SHORT-NAME>TelemetryRecord</SHORT-NAME>
+              <PARAMS>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>Temperature</SHORT-NAME>
+                  <BYTE-POSITION>0</BYTE-POSITION>
+                  <DOP-SNREF SHORT-NAME="DOP_TempScale"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>Current</SHORT-NAME>
+                  <BYTE-POSITION>2</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_current_le"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>SoC</SHORT-NAME>
+                  <BYTE-POSITION>4</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_soc_scale"/>
+                </PARAM>
+                <!-- Packed 3-bit + 5-bit fields sharing byte 5 -->
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>Mode</SHORT-NAME>
+                  <BYTE-POSITION>5</BYTE-POSITION>
+                  <BIT-POSITION>0</BIT-POSITION>
+                  <DOP-REF ID-REF="dop_flag3"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>FaultCode</SHORT-NAME>
+                  <BYTE-POSITION>5</BYTE-POSITION>
+                  <BIT-POSITION>3</BIT-POSITION>
+                  <DOP-REF ID-REF="dop_flag5"/>
+                </PARAM>
+                <!-- 10-bit little-endian field at byte 6, bit 2 -->
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>AdcRaw</SHORT-NAME>
+                  <BYTE-POSITION>6</BYTE-POSITION>
+                  <BIT-POSITION>2</BIT-POSITION>
+                  <DOP-REF ID-REF="dop_le_bits10"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>BusVoltage</SHORT-NAME>
+                  <BYTE-POSITION>8</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_f32_be"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>BuildTag</SHORT-NAME>
+                  <BYTE-POSITION>12</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_bytes2"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>Health</SHORT-NAME>
+                  <BYTE-POSITION>14</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_health_text"/>
+                </PARAM>
+              </PARAMS>
+            </STRUCTURE>
+
+            <STRUCTURE ID="struct_cell_item">
+              <SHORT-NAME>CellItem</SHORT-NAME>
+              <BYTE-SIZE>2</BYTE-SIZE>
+              <PARAMS>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>Millivolts</SHORT-NAME>
+                  <BYTE-POSITION>0</BYTE-POSITION>
+                  <DOP-REF ID-REF="dop_u16_be"/>
+                </PARAM>
+              </PARAMS>
+            </STRUCTURE>
+          </STRUCTURES>
+
+          <STATIC-FIELDS>
+            <STATIC-FIELD ID="sf_cells">
+              <SHORT-NAME>CellBank</SHORT-NAME>
+              <BASIC-STRUCTURE-REF ID-REF="struct_cell_item"/>
+              <FIXED-NUMBER-OF-ITEMS>3</FIXED-NUMBER-OF-ITEMS>
+              <ITEM-BYTE-SIZE>2</ITEM-BYTE-SIZE>
+            </STATIC-FIELD>
+          </STATIC-FIELDS>
+
+          <END-OF-PDU-FIELDS>
+            <END-OF-PDU-FIELD ID="eopf_cells">
+              <SHORT-NAME>DynamicCells</SHORT-NAME>
+              <BASIC-STRUCTURE-SNREF SHORT-NAME="CellItem"/>
+              <MAX-NUMBER-OF-ITEMS>8</MAX-NUMBER-OF-ITEMS>
+              <MIN-NUMBER-OF-ITEMS>1</MIN-NUMBER-OF-ITEMS>
+            </END-OF-PDU-FIELD>
+          </END-OF-PDU-FIELDS>
+
+          <UNIT-SPEC>
+            <UNITS>
+              <UNIT ID="unit_degc">
+                <SHORT-NAME>Celsius</SHORT-NAME>
+                <DISPLAY-NAME>degC</DISPLAY-NAME>
+              </UNIT>
+              <UNIT ID="unit_amp">
+                <SHORT-NAME>Ampere</SHORT-NAME>
+                <DISPLAY-NAME>A</DISPLAY-NAME>
+              </UNIT>
+            </UNITS>
+          </UNIT-SPEC>
+        </DIAG-DATA-DICTIONARY-SPEC>
+
+        <STATE-CHARTS>
+          <STATE-CHART ID="sc_session">
+            <SHORT-NAME>SessionChart</SHORT-NAME>
+            <SEMANTIC>SESSION</SEMANTIC>
+            <START-STATE-SNREF SHORT-NAME="Default"/>
+            <STATES>
+              <STATE ID="st_default"><SHORT-NAME>Default</SHORT-NAME></STATE>
+              <STATE ID="st_extended"><SHORT-NAME>Extended</SHORT-NAME></STATE>
+            </STATES>
+            <STATE-TRANSITIONS>
+              <STATE-TRANSITION ID="tr_def_ext">
+                <SHORT-NAME>ToExtended</SHORT-NAME>
+                <SOURCE-SNREF SHORT-NAME="Default"/>
+                <TARGET-SNREF SHORT-NAME="Extended"/>
+              </STATE-TRANSITION>
+            </STATE-TRANSITIONS>
+          </STATE-CHART>
+          <STATE-CHART ID="sc_security">
+            <SHORT-NAME>SecurityChart</SHORT-NAME>
+            <SEMANTIC>SECURITY</SEMANTIC>
+            <START-STATE-SNREF SHORT-NAME="Locked"/>
+            <STATES>
+              <STATE ID="st_locked"><SHORT-NAME>Locked</SHORT-NAME></STATE>
+              <STATE ID="st_level1"><SHORT-NAME>Level1</SHORT-NAME></STATE>
+            </STATES>
+          </STATE-CHART>
+        </STATE-CHARTS>
+
+        <DIAG-COMMS>
+          <DIAG-SERVICE ID="svc_session" SEMANTIC="SESSION" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>DiagnosticSessionControl</SHORT-NAME>
+            <LONG-NAME>Diagnostic Session Control</LONG-NAME>
+            <FUNCT-CLASS-REFS><FUNCT-CLASS-REF ID-REF="fc_ctrl"/></FUNCT-CLASS-REFS>
+            <PRE-CONDITION-STATE-REFS><PRE-CONDITION-STATE-REF ID-REF="st_default"/></PRE-CONDITION-STATE-REFS>
+            <STATE-TRANSITION-REFS><STATE-TRANSITION-REF ID-REF="tr_def_ext"/></STATE-TRANSITION-REFS>
+            <REQUEST-REF ID-REF="req_session"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_session"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_vin" SEMANTIC="IDENTIFICATION" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>VIN_Read</SHORT-NAME>
+            <LONG-NAME>Read Vehicle Identification Number</LONG-NAME>
+            <FUNCT-CLASS-REFS><FUNCT-CLASS-REF ID-REF="fc_ident"/></FUNCT-CLASS-REFS>
+            <REQUEST-REF ID-REF="req_read_vin"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_vin"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_write_vin" SEMANTIC="IDENTIFICATION" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>VIN_Write</SHORT-NAME>
+            <LONG-NAME>Write Vehicle Identification Number</LONG-NAME>
+            <FUNCT-CLASS-REFS><FUNCT-CLASS-REF ID-REF="fc_ident"/></FUNCT-CLASS-REFS>
+            <PRE-CONDITION-STATE-REFS>
+              <PRE-CONDITION-STATE-REF ID-REF="st_extended"/>
+              <PRE-CONDITION-STATE-REF ID-REF="st_level1"/>
+            </PRE-CONDITION-STATE-REFS>
+            <REQUEST-REF ID-REF="req_write_vin"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_write_vin"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_telemetry" SEMANTIC="CURRENTDATA" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>Telemetry_Read</SHORT-NAME>
+            <LONG-NAME>Read Inverter Telemetry</LONG-NAME>
+            <FUNCT-CLASS-REFS><FUNCT-CLASS-REF ID-REF="fc_meas"/></FUNCT-CLASS-REFS>
+            <REQUEST-REF ID-REF="req_read_telemetry"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_telemetry"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_cells" SEMANTIC="CURRENTDATA" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>CellBank_Read</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_read_cells"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_cells"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_dyncells" SEMANTIC="CURRENTDATA" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>DynamicCells_Read</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_read_dyncells"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_dyncells"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_label" SEMANTIC="IDENTIFICATION" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>Label_Read</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_read_label"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_label"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_read_zero_label" SEMANTIC="IDENTIFICATION" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>ZeroLabel_Read</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_read_zero_label"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_read_zero_label"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <DIAG-SERVICE ID="svc_routine_selftest" SEMANTIC="ROUTINE" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>SelfTest_Start</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_routine_selftest"/>
+            <POS-RESPONSE-REFS>
+              <POS-RESPONSE-REF ID-REF="pr_routine_ok"/>
+              <POS-RESPONSE-REF ID-REF="pr_routine_busy"/>
+            </POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <!-- Excluded in Inverter_LV via NOT-INHERITED-DIAG-COMMS -->
+          <DIAG-SERVICE ID="svc_hv_discharge" SEMANTIC="CONTROL" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>HV_Discharge</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_hv_discharge"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_hv_discharge"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <!-- Unsupported RAT-FUNC service: must report diagnostic without breaking others -->
+          <DIAG-SERVICE ID="svc_unsupported_rat" SEMANTIC="CURRENTDATA" ADDRESSING="PHYSICAL" TRANSMISSION-MODE="SEND-AND-RECEIVE">
+            <SHORT-NAME>RatFunc_Read</SHORT-NAME>
+            <REQUEST-REF ID-REF="req_ratfunc"/>
+            <POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="pr_ratfunc"/></POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+
+          <SINGLE-ECU-JOB ID="job_flash_helper">
+            <SHORT-NAME>FlashHelperJob</SHORT-NAME>
+            <PROG-CODES>
+              <PROG-CODE>
+                <CODE-FILE>flash.jar</CODE-FILE>
+                <SYNTAX>JAR</SYNTAX>
+                <REVISION>1.0</REVISION>
+                <ENTRYPOINT>com.example.Flash</ENTRYPOINT>
+              </PROG-CODE>
+            </PROG-CODES>
+          </SINGLE-ECU-JOB>
+        </DIAG-COMMS>
+
+        <REQUESTS>
+          <REQUEST ID="req_session">
+            <SHORT-NAME>RQ_Session</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>16</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="SUBFUNCTION">
+                <SHORT-NAME>Session</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_session"/>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_vin">
+            <SHORT-NAME>RQ_ReadVIN</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>61840</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_write_vin">
+            <SHORT-NAME>RQ_WriteVIN</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>46</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>61840</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>VIN</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_vin"/>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_telemetry">
+            <SHORT-NAME>RQ_ReadTelemetry</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4097</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_cells">
+            <SHORT-NAME>RQ_ReadCells</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4098</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_dyncells">
+            <SHORT-NAME>RQ_ReadDynCells</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4099</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_label">
+            <SHORT-NAME>RQ_ReadLabel</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4100</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_read_zero_label">
+            <SHORT-NAME>RQ_ReadZeroLabel</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4101</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_routine_selftest">
+            <SHORT-NAME>RQ_SelfTest</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>49</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SUBFUNCTION">
+                <SHORT-NAME>SubFunction</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>1</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>RoutineID</SHORT-NAME>
+                <BYTE-POSITION>2</BYTE-POSITION>
+                <CODED-VALUE>65281</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>TestMask</SHORT-NAME>
+                <BYTE-POSITION>4</BYTE-POSITION>
+                <PHYSICAL-DEFAULT-VALUE>7</PHYSICAL-DEFAULT-VALUE>
+                <DOP-REF ID-REF="dop_u8"/>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_hv_discharge">
+            <SHORT-NAME>RQ_HVDischarge</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>49</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST">
+                <SHORT-NAME>SubFunction</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>1</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST">
+                <SHORT-NAME>RoutineID</SHORT-NAME>
+                <BYTE-POSITION>2</BYTE-POSITION>
+                <CODED-VALUE>65282</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+
+          <REQUEST ID="req_ratfunc">
+            <SHORT-NAME>RQ_RatFunc</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>34</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4352</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+        </REQUESTS>
+
+        <POS-RESPONSES>
+          <POS-RESPONSE ID="pr_session">
+            <SHORT-NAME>PR_Session</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>80</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM">
+                <SHORT-NAME>SessionEcho</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>1</BYTE-LENGTH>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>P2Server</SHORT-NAME>
+                <BYTE-POSITION>2</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_u16_be"/>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>P2StarServer</SHORT-NAME>
+                <BYTE-POSITION>4</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_u16_be"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_vin">
+            <SHORT-NAME>PR_ReadVIN</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM" SEMANTIC="ID">
+                <SHORT-NAME>DID_Echo</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>2</BYTE-LENGTH>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>VIN</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_vin"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_write_vin">
+            <SHORT-NAME>PR_WriteVIN</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>110</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM" SEMANTIC="ID">
+                <SHORT-NAME>DID_Echo</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>2</BYTE-LENGTH>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_telemetry">
+            <SHORT-NAME>PR_ReadTelemetry</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4097</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Telemetry</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="struct_telemetry"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_cells">
+            <SHORT-NAME>PR_ReadCells</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4098</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Cells</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="sf_cells"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_dyncells">
+            <SHORT-NAME>PR_ReadDynCells</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4099</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Cells</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="eopf_cells"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_label">
+            <SHORT-NAME>PR_ReadLabel</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4100</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Label</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_var_utf8"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_read_zero_label">
+            <SHORT-NAME>PR_ReadZeroLabel</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4101</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>ZeroLabel</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_zero_ascii"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_routine_ok">
+            <SHORT-NAME>PR_SelfTestOK</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>113</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM">
+                <SHORT-NAME>Echo</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>3</BYTE-LENGTH>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST">
+                <SHORT-NAME>Status</SHORT-NAME>
+                <BYTE-POSITION>4</BYTE-POSITION>
+                <CODED-VALUE>0</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Score</SHORT-NAME>
+                <BYTE-POSITION>5</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_u8"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_routine_busy">
+            <SHORT-NAME>PR_SelfTestBusy</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>113</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM">
+                <SHORT-NAME>Echo</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>3</BYTE-LENGTH>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST">
+                <SHORT-NAME>Status</SHORT-NAME>
+                <BYTE-POSITION>4</BYTE-POSITION>
+                <CODED-VALUE>1</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>RetryAfterMs</SHORT-NAME>
+                <BYTE-POSITION>5</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_u16_be"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_hv_discharge">
+            <SHORT-NAME>PR_HVDischarge</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>113</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="MATCHING-REQUEST-PARAM">
+                <SHORT-NAME>Echo</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>
+                <BYTE-LENGTH>3</BYTE-LENGTH>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+
+          <POS-RESPONSE ID="pr_ratfunc">
+            <SHORT-NAME>PR_RatFunc</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="SERVICE-ID">
+                <SHORT-NAME>SID</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <CODED-VALUE>98</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="CODED-CONST" SEMANTIC="ID">
+                <SHORT-NAME>DID</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <CODED-VALUE>4352</CODED-VALUE>
+                <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Ratio</SHORT-NAME>
+                <BYTE-POSITION>3</BYTE-POSITION>
+                <DOP-REF ID-REF="dop_ratfunc"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+        </POS-RESPONSES>
+
+        <PARENT-REFS>
+          <PARENT-REF xsi:type="PROTOCOL-REF" ID-REF="proto_uds_can" DOCREF="ProtocolContainer" DOCTYPE="CONTAINER"/>
+        </PARENT-REFS>
+      </BASE-VARIANT>
+    </BASE-VARIANTS>
+  </DIAG-LAYER-CONTAINER>
+</ODX>

@@ -17,9 +17,9 @@ type resolver struct {
 func newResolver(name string, ecuDoc *element) *resolver {
 	resolver := &resolver{name: name, ecuDoc: ecuDoc, byID: make(map[string]*element), datatypes: make(map[string]*element)}
 	resolver.index(ecuDoc)
-	if datatypes := ecuDoc.child("DATATYPES"); datatypes != nil {
-		for _, datatype := range datatypes.children {
-			if id := datatype.attr("id"); id != "" {
+	if datatypes := ecuDoc.Child("DATATYPES"); datatypes != nil {
+		for _, datatype := range datatypes.Children {
+			if id := datatype.Attr("id"); id != "" {
 				resolver.datatypes[id] = resolver.byID[id]
 			}
 		}
@@ -28,14 +28,14 @@ func newResolver(name string, ecuDoc *element) *resolver {
 }
 
 func (resolver *resolver) index(node *element) {
-	if id := node.attr("id"); id != "" {
+	if id := node.Attr("id"); id != "" {
 		if _, exists := resolver.byID[id]; exists {
 			resolver.byID[id] = nil
 		} else {
 			resolver.byID[id] = node
 		}
 	}
-	for _, child := range node.children {
+	for _, child := range node.Children {
 		resolver.index(child)
 	}
 }
@@ -48,8 +48,8 @@ func (resolver *resolver) reference(id, kind string) (*element, error) {
 	if node == nil {
 		return nil, sourceError(resolver.name, invalidf("%s reference %q is ambiguous (duplicate XML id)", kind, id))
 	}
-	if node.name != kind {
-		return nil, sourceError(resolver.name, invalidf("reference %q points to %s, want %s", id, node.name, kind))
+	if node.Name != kind {
+		return nil, sourceError(resolver.name, invalidf("reference %q points to %s, want %s", id, node.Name, kind))
 	}
 	return node, nil
 }
@@ -67,10 +67,10 @@ func (resolver *resolver) resolve(ecu, variant *element, selection Selection) *D
 		Selection: selection, ECU: metadata(ecu), Variant: metadata(variant),
 		didsByName: make(map[string]int), didsByIdentifier: make(map[uint16]int),
 	}
-	for groupIndex, group := range resolver.ecuDoc.child("STATEGROUPS").childrenNamed("STATEGROUP") {
-		for _, node := range group.childrenNamed("STATE") {
+	for groupIndex, group := range resolver.ecuDoc.Child("STATEGROUPS").ChildrenNamed("STATEGROUP") {
+		for _, node := range group.ChildrenNamed("STATE") {
 			state := State{Metadata: metadata(node), Index: len(database.States) + 1,
-				Group: metadata(group), GroupIndex: groupIndex + 1, GroupSpec: group.attr("spec")}
+				Group: metadata(group), GroupIndex: groupIndex + 1, GroupSpec: group.Attr("spec")}
 			database.States = append(database.States, state)
 			switch state.GroupSpec {
 			case "session":
@@ -83,17 +83,17 @@ func (resolver *resolver) resolve(ecu, variant *element, selection Selection) *D
 	resolver.states = database.States
 	rootPath := fmt.Sprintf("ECU[%d]/VAR[%d]", selection.ECU, selection.Variant)
 	var classIndex, instanceIndex int
-	for _, node := range variant.children {
-		switch node.name {
+	for _, node := range variant.Children {
+		switch node.Name {
 		case "DIAGCLASS":
 			classIndex++
 			path := fmt.Sprintf("%s/DIAGCLASS[%d]", rootPath, classIndex)
-			class := &Class{Metadata: metadata(node), TemplateRef: node.attr("tmplref")}
+			class := &Class{Metadata: metadata(node), TemplateRef: node.Attr("tmplref")}
 			template, err := resolver.reference(class.TemplateRef, "DCLTMPL")
 			class.Template, class.Err = metadataPointer(template), err
 			database.Entries = append(database.Entries, Entry{Class: class})
 			database.report(path, class.Source, DiagnosticReference, err)
-			for index, child := range node.childrenNamed("DIAGINST") {
+			for index, child := range node.ChildrenNamed("DIAGINST") {
 				instancePath := fmt.Sprintf("%s/DIAGINST[%d]", path, index+1)
 				class.Instances = append(class.Instances, resolver.resolveInstance(database, instancePath, child))
 			}
@@ -108,11 +108,11 @@ func (resolver *resolver) resolve(ecu, variant *element, selection Selection) *D
 }
 
 func (resolver *resolver) resolveInstance(database *Database, path string, node *element) *Instance {
-	instance := &Instance{Metadata: metadata(node), TemplateRef: node.attr("tmplref")}
+	instance := &Instance{Metadata: metadata(node), TemplateRef: node.Attr("tmplref")}
 	template, err := resolver.reference(instance.TemplateRef, "DCLTMPL")
 	instance.Template, instance.Err = metadataPointer(template), err
 	database.report(path, instance.Source, DiagnosticReference, err)
-	for index, serviceNode := range node.childrenNamed("SERVICE") {
+	for index, serviceNode := range node.ChildrenNamed("SERVICE") {
 		servicePath := fmt.Sprintf("%s/SERVICE[%d]", path, index+1)
 		service := resolver.resolveService(node, template, serviceNode, index+1)
 		instance.Services = append(instance.Services, service)
@@ -148,17 +148,17 @@ func (database *Database) report(path string, source SourceIdentity, kind Diagno
 }
 
 func (resolver *resolver) resolveService(instance, classTemplate, node *element, index int) *Service {
-	service := &Service{Metadata: metadata(node), Index: index, TemplateRef: node.attr("tmplref")}
+	service := &Service{Metadata: metadata(node), Index: index, TemplateRef: node.Attr("tmplref")}
 	template, err := resolver.reference(service.TemplateRef, "DCLSRVTMPL")
 	service.Template = metadataPointer(template)
 	if err == nil && (classTemplate == nil || !directChild(classTemplate, template)) {
-		err = sourceError(resolver.name, invalidf("service template %q is not a child of the instance's DCLTMPL %q", service.TemplateRef, instance.attr("tmplref")))
+		err = sourceError(resolver.name, invalidf("service template %q is not a child of the instance's DCLTMPL %q", service.TemplateRef, instance.Attr("tmplref")))
 	}
 	service.Requirements = resolver.precondition(node, template, err)
 	service.Transitions = resolver.transitions(node, template, err)
 	var protocol *element
 	if err == nil {
-		service.ProtocolRef = template.attr("tmplref")
+		service.ProtocolRef = template.Attr("tmplref")
 		protocol, err = resolver.reference(service.ProtocolRef, "PROTOCOLSERVICE")
 		service.Protocol = metadataPointer(protocol)
 	}
@@ -166,8 +166,8 @@ func (resolver *resolver) resolveService(instance, classTemplate, node *element,
 	if err != nil {
 		return service
 	}
-	service.Request = resolver.resolveMessage(instance, classTemplate, protocol.child("REQ"))
-	service.PositiveResponse = resolver.resolveMessage(instance, classTemplate, protocol.child("POS"))
+	service.Request = resolver.resolveMessage(instance, classTemplate, protocol.Child("REQ"))
+	service.PositiveResponse = resolver.resolveMessage(instance, classTemplate, protocol.Child("POS"))
 	service.ServiceID, service.Err = serviceID(service.Request)
 	return service
 }
@@ -201,8 +201,8 @@ func (resolver *resolver) resolveMessage(instance, classTemplate, node *element)
 	message := &Message{Metadata: metadata(node)}
 	var problems []error
 	var dataComponents []*element
-	for _, component := range node.children {
-		switch component.name {
+	for _, component := range node.Children {
+		switch component.Name {
 		case "NAME", "QUAL", "DESC":
 		case "CONSTCOMP", "STATICCOMP":
 			parameter := resolver.resolveParameter(instance, classTemplate, component)
@@ -211,24 +211,24 @@ func (resolver *resolver) resolveMessage(instance, classTemplate, node *element)
 				problems = append(problems, parameter.Err)
 			}
 		case "SIMPLEPROXYCOMP":
-			if component.attr("dest") == "data" {
+			if component.Attr("dest") == "data" {
 				dataComponents = append(dataComponents, component)
 			} else {
-				problems = append(problems, sourceError(resolver.name, unsupportedf("unsupported SIMPLEPROXYCOMP destination %q", component.attr("dest"))))
+				problems = append(problems, sourceError(resolver.name, unsupportedf("unsupported SIMPLEPROXYCOMP destination %q", component.Attr("dest"))))
 			}
 		default:
-			problems = append(problems, sourceError(resolver.name, unsupportedf("message contains unsupported %s", component.name)))
+			problems = append(problems, sourceError(resolver.name, unsupportedf("message contains unsupported %s", component.Name)))
 		}
 	}
 	if len(dataComponents) > 1 {
 		problems = append(problems, sourceError(resolver.name, unsupportedf("message contains multiple data components")))
 	} else if len(dataComponents) == 1 {
 		component := dataComponents[0]
-		if _, err := resolver.reference(component.attr("id"), "SIMPLEPROXYCOMP"); err != nil {
+		if _, err := resolver.reference(component.Attr("id"), "SIMPLEPROXYCOMP"); err != nil {
 			problems = append(problems, err)
 		} else {
 			var err error
-			message.Record, err = resolver.resolveRecord(instance.childText("QUAL"), instance, classTemplate, component.attr("id"))
+			message.Record, err = resolver.resolveRecord(instance.ChildText("QUAL"), instance, classTemplate, component.Attr("id"))
 			if err != nil {
 				problems = append(problems, err)
 			}
@@ -239,66 +239,66 @@ func (resolver *resolver) resolveMessage(instance, classTemplate, node *element)
 }
 
 func (resolver *resolver) resolveParameter(instance, classTemplate, component *element) Parameter {
-	parameter := Parameter{Metadata: metadata(component), Spec: component.attr("spec")}
-	if component.name == "STATICCOMP" || component.attr("id") != "" {
-		_, parameter.Err = resolver.reference(component.attr("id"), component.name)
+	parameter := Parameter{Metadata: metadata(component), Spec: component.Attr("spec")}
+	if component.Name == "STATICCOMP" || component.Attr("id") != "" {
+		_, parameter.Err = resolver.reference(component.Attr("id"), component.Name)
 	}
-	width := component.attr("bl")
-	if reference := component.attr("dtref"); reference != "" {
+	width := component.Attr("bl")
+	if reference := component.Attr("dtref"); reference != "" {
 		datatype := resolver.datatypes[reference]
 		if datatype == nil {
-			parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q references unknown or ambiguous datatype %q", component.attr("id"), reference)))
+			parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q references unknown or ambiguous datatype %q", component.Attr("id"), reference)))
 		} else {
 			parameter.Datatype = metadataPointer(datatype)
-			width = datatype.child("CVALUETYPE").attr("bl")
+			width = datatype.Child("CVALUETYPE").Attr("bl")
 		}
 	}
-	if component.name == "CONSTCOMP" {
+	if component.Name == "CONSTCOMP" {
 		parameter.Value = attributeValue(component, "v")
 	} else {
 		var statics []*element
-		for _, static := range classTemplate.childrenNamed("SHSTATIC") {
-			for _, reference := range static.childrenNamed("STATICCOMPREF") {
-				if reference.attr("idref") == component.attr("id") {
+		for _, static := range classTemplate.ChildrenNamed("SHSTATIC") {
+			for _, reference := range static.ChildrenNamed("STATICCOMPREF") {
+				if reference.Attr("idref") == component.Attr("id") {
 					statics = append(statics, static)
 					break
 				}
 			}
 		}
 		if len(statics) != 1 {
-			parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("STATICCOMP %q has %d SHSTATIC bindings, want one", component.attr("id"), len(statics))))
+			parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("STATICCOMP %q has %d SHSTATIC bindings, want one", component.Attr("id"), len(statics))))
 		} else {
 			static := statics[0]
 			parameter.Static = metadataPointer(static)
-			_, referenceErr := resolver.reference(static.attr("id"), "SHSTATIC")
+			_, referenceErr := resolver.reference(static.Attr("id"), "SHSTATIC")
 			parameter.Err = errors.Join(parameter.Err, referenceErr)
 			var values []*element
-			for _, value := range instance.childrenNamed("STATICVALUE") {
-				if value.attr("shstaticref") == static.attr("id") {
+			for _, value := range instance.ChildrenNamed("STATICVALUE") {
+				if value.Attr("shstaticref") == static.Attr("id") {
 					values = append(values, value)
 				}
 			}
 			if len(values) == 1 {
 				parameter.Value = attributeValue(values[0], "v")
 			} else {
-				parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("SHSTATIC %q has %d instance values, want one", static.attr("id"), len(values))))
+				parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("SHSTATIC %q has %d instance values, want one", static.Attr("id"), len(values))))
 			}
 		}
 	}
 	bits, err := strconv.ParseUint(width, 10, 32)
 	if err != nil || bits == 0 {
-		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has invalid width %q", component.attr("id"), width)))
+		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has invalid width %q", component.Attr("id"), width)))
 		return parameter
 	}
 	if bits > 64 {
-		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, unsupportedf("parameter %q has unsupported width %q", component.attr("id"), width)))
+		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, unsupportedf("parameter %q has unsupported width %q", component.Attr("id"), width)))
 		return parameter
 	}
 	parameter.BitLength = uint32(bits)
 	if parameter.Value == nil {
-		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has no value", component.attr("id"))))
+		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has no value", component.Attr("id"))))
 	} else if value, err := strconv.ParseUint(*parameter.Value, 10, int(bits)); err != nil {
-		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has invalid %d-bit unsigned value %q", component.attr("id"), bits, *parameter.Value)))
+		parameter.Err = errors.Join(parameter.Err, sourceError(resolver.name, invalidf("parameter %q has invalid %d-bit unsigned value %q", component.Attr("id"), bits, *parameter.Value)))
 	} else if parameter.Err == nil {
 		parameter.NumericValue = &value
 	}
@@ -347,7 +347,7 @@ func (database *Database) collectDIDs(path string, instance *Instance) {
 }
 
 func directChild(parent, candidate *element) bool {
-	for _, child := range parent.children {
+	for _, child := range parent.Children {
 		if child == candidate {
 			return true
 		}
