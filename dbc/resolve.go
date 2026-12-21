@@ -2,6 +2,7 @@ package dbc
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,7 +105,7 @@ func (r *resolver) resolveMessages() error {
 			Extended:     extended,
 			Name:         raw.name,
 			Length:       raw.length,
-			Transmitters: appendUnique(nil, raw.transmitter),
+			Transmitters: appendNode(nil, raw.transmitter),
 		}
 		signalIndexes := make(map[string]int, len(raw.signals))
 		signalPositions := make(map[string]Position, len(raw.signals))
@@ -129,7 +130,7 @@ func (r *resolver) resolveMessages() error {
 				Minimum:       rawSignal.minimum,
 				Maximum:       rawSignal.maximum,
 				Unit:          rawSignal.unit,
-				Receivers:     append([]string(nil), rawSignal.receivers...),
+				Receivers:     appendNodes(nil, rawSignal.receivers),
 				IsMultiplexer: isMultiplexer,
 			}
 			if err := validateSignalLayout(message.Length, signal); err != nil {
@@ -260,7 +261,7 @@ func (r *resolver) resolveTransmitters() error {
 			continue
 		}
 		for _, transmitter := range raw.transmitters {
-			message.Transmitters = appendUnique(message.Transmitters, transmitter)
+			message.Transmitters = appendNode(message.Transmitters, transmitter)
 		}
 	}
 	return nil
@@ -398,10 +399,10 @@ func (r *resolver) resolveMultiplexing() error {
 }
 
 func (r *resolver) resolveFrameFormats() error {
-	protocol := effectiveAttribute(r.db.Attributes, r.definition("ProtocolType"))
+	protocol := r.effectiveAttribute(r.db.Attributes, "ProtocolType")
 	for index := range r.db.Messages {
 		message := &r.db.Messages[index]
-		format := effectiveAttribute(message.Attributes, r.definition("VFrameFormat"))
+		format := r.effectiveAttribute(message.Attributes, "VFrameFormat")
 		if format != nil {
 			resolved, err := frameFormat(*format)
 			if err != nil {
@@ -425,7 +426,7 @@ func (r *resolver) resolveFrameFormats() error {
 		}
 		// CANFD_BRS has no meaning for a classical message, even when an
 		// exporter gives the message-scoped attribute a database-wide default.
-		brs := effectiveAttribute(message.Attributes, r.definition("CANFD_BRS"))
+		brs := r.effectiveAttribute(message.Attributes, "CANFD_BRS")
 		if brs != nil && (message.Format == FrameFormatStandardCANFD || message.Format == FrameFormatExtendedCANFD) {
 			switch {
 			case brs.Integer == 0 && (brs.Text == "" || brs.Text == "0"):
@@ -517,12 +518,14 @@ func (r *resolver) diag(pos Position, keyword, format string, args ...any) {
 	})
 }
 
-func (r *resolver) definition(name string) *AttributeDefinition {
-	index, exists := r.definitions[name]
-	if !exists {
-		return nil
+func (r *resolver) effectiveAttribute(values map[string]AttributeValue, name string) *AttributeValue {
+	if value, exists := values[name]; exists {
+		return &value
 	}
-	return &r.db.AttributeDefinitions[index]
+	if index, exists := r.definitions[name]; exists {
+		return r.db.AttributeDefinitions[index].Default
+	}
+	return nil
 }
 
 func normalizeID(raw uint32) (uint32, bool, error) {
@@ -697,16 +700,6 @@ func inferLiteral(raw rawLiteral) (AttributeValue, error) {
 	return AttributeValue{Kind: AttributeKindInteger, Integer: value}, nil
 }
 
-func effectiveAttribute(values map[string]AttributeValue, definition *AttributeDefinition) *AttributeValue {
-	if definition == nil {
-		return nil
-	}
-	if value, exists := values[definition.Name]; exists {
-		return &value
-	}
-	return definition.Default
-}
-
 func frameFormat(value AttributeValue) (FrameFormat, error) {
 	switch value.Text {
 	case "StandardCAN":
@@ -759,16 +752,26 @@ func validateFrameFormat(message Message) error {
 	return nil
 }
 
-func appendUnique(values []string, value string) []string {
-	if value == "" {
-		return values
+// noNode is the name DBC writes where a message has no transmitter or a signal
+// has no receiver. Parse reads it as no node.
+const noNode = "Vector__XXX"
+
+// appendNode appends a transmitter node once, skipping the noNode placeholder.
+func appendNode(nodes []string, node string) []string {
+	if node == "" || node == noNode || slices.Contains(nodes, node) {
+		return nodes
 	}
-	for _, existing := range values {
-		if existing == value {
-			return values
+	return append(nodes, node)
+}
+
+// appendNodes appends receiver nodes in order, skipping the noNode placeholder.
+func appendNodes(nodes, receivers []string) []string {
+	for _, node := range receivers {
+		if node != noNode {
+			nodes = append(nodes, node)
 		}
 	}
-	return append(values, value)
+	return nodes
 }
 
 func scopeName(scope AttributeScope) string {
