@@ -221,9 +221,8 @@ const (
 	ValueTypeFloat64
 )
 
-// MultiplexCondition states when a signal is present. The selector may itself
-// be multiplexed; Parse rejects a message that nests a signal under more than
-// 16 multiplexers.
+// MultiplexCondition states when a signal is present. Its selector may
+// itself be multiplexed. Selector chains must be acyclic.
 type MultiplexCondition struct {
 	Selector string
 	Ranges   []MultiplexRange

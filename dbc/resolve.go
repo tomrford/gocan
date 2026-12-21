@@ -56,7 +56,7 @@ func resolve(raw rawDatabase) (*Database, error) {
 		r.resolveSignalGroups,
 		r.resolveMultiplexing,
 		r.resolveFrameFormats,
-		r.compileCodecs,
+		r.indexMessages,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -391,9 +391,11 @@ func (r *resolver) resolveMultiplexing() error {
 				Ranges:   []MultiplexRange{{First: value, Last: value}},
 			}
 		}
-		if err := validateMultiplexGraph(*message); err != nil {
+		codec, err := compileMessageCodec(message, r.signalsByMessage[messageIndex])
+		if err != nil {
 			return semanticError(r.messagePositions[messageIndex], "SG_MUL_VAL_", "message %q: %v", message.Name, err)
 		}
+		message.codec = codec
 	}
 	return nil
 }
@@ -441,7 +443,7 @@ func (r *resolver) resolveFrameFormats() error {
 	return nil
 }
 
-func (r *resolver) compileCodecs() error {
+func (r *resolver) indexMessages() error {
 	r.db.messagesByName = make(map[string]int, len(r.messagesByName))
 	r.db.messagesByID = make(map[messageID]int, len(r.db.Messages))
 	r.db.messagesByPGN = make(map[uint32][]int)
@@ -451,7 +453,6 @@ func (r *resolver) compileCodecs() error {
 	for index := range r.db.Messages {
 		message := &r.db.Messages[index]
 		r.db.messagesByID[messageID{id: message.ID, extended: message.Extended}] = index
-		message.codec = compileMessageCodec(message)
 		if message.Format == FrameFormatJ1939 {
 			pgn := pgnOf(message.ID)
 			r.db.messagesByPGN[pgn] = append(r.db.messagesByPGN[pgn], index)
@@ -600,38 +601,6 @@ func validateSignalLayout(messageLength uint32, signal Signal) error {
 	default:
 		return fmt.Errorf("unsupported byte order %v", signal.ByteOrder)
 	}
-}
-
-// maxMultiplexDepth bounds how many multiplexers may gate one signal. Real
-// databases nest two or three levels; the bound keeps resolving and checking
-// each signal's multiplexing path a constant cost.
-const maxMultiplexDepth = 16
-
-func validateMultiplexGraph(message Message) error {
-	selectors := make(map[string]string)
-	for _, signal := range message.Signals {
-		if signal.Multiplex != nil {
-			selectors[signal.Name] = signal.Multiplex.Selector
-		}
-	}
-	for start := range selectors {
-		path := make([]string, 0, maxMultiplexDepth)
-		for current := start; ; {
-			selector, gated := selectors[current]
-			if !gated {
-				break
-			}
-			if selector == start || slices.Contains(path, selector) {
-				return fmt.Errorf("multiplexer cycle includes signal %q", selector)
-			}
-			if len(path) == maxMultiplexDepth {
-				return fmt.Errorf("signal %q is nested under more than %d multiplexers", start, maxMultiplexDepth)
-			}
-			path = append(path, selector)
-			current = selector
-		}
-	}
-	return nil
 }
 
 func rangesContain(ranges []MultiplexRange, value uint64) bool {

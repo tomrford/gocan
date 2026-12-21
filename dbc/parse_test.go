@@ -162,15 +162,54 @@ func TestDropsDanglingRecordsWithDiagnostics(t *testing.T) {
 	}
 }
 
+func TestDeepMultiplexRoundTrip(t *testing.T) {
+	// Declare children before parents. Leaf and Alt share a byte but
+	// diverge at the root, 32 selectors above Leaf.
+	var src strings.Builder
+	src.WriteString("BO_ 1 Deep: 8 ECU\n SG_ Leaf m0 : 40|8@1+ (1,0) [0|0] \"\" ECU\n SG_ Alt m2 : 40|8@1+ (1,0) [0|0] \"\" ECU\n")
+	values := Values{"Leaf": 42, "S0": 1}
+	for i := 31; i > 0; i-- {
+		fmt.Fprintf(&src, " SG_ S%d m0M : %d|1@1+ (1,0) [0|0] \"\" ECU\n", i, i+1)
+		values[fmt.Sprintf("S%d", i)] = 0
+	}
+	src.WriteString(" SG_ S0 M : 0|2@1+ (1,0) [0|0] \"\" ECU\n")
+	for i := 2; i <= 31; i++ {
+		fmt.Fprintf(&src, "SG_MUL_VAL_ 1 S%d S%d 0-0;\n", i, i-1)
+	}
+	src.WriteString("SG_MUL_VAL_ 1 S1 S0 0-1;\nSG_MUL_VAL_ 1 Leaf S31 0-0;\nSG_MUL_VAL_ 1 Alt S0 2-3;\n")
+	db, err := Parse("deep.dbc", strings.NewReader(src.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &db.Messages[0]
+	frame, err := m.Encode(values)
+	if err != nil || frame.Data[5] != 42 {
+		t.Fatalf("deep encode = %v, %v", frame, err)
+	}
+	assertDecoded(t, m, frame, "Leaf", uint64(42))
+	if err := m.Patch(&frame, Values{"S0": 2, "Alt": 99}); err != nil {
+		t.Fatal(err)
+	}
+	assertDecoded(t, m, frame, "Alt", uint64(99))
+	if _, err := m.DecodePayload(frame.Data[:1], "Leaf"); !errors.Is(err, ErrInactiveSignal) {
+		t.Fatalf("inactive leaf: %v", err)
+	}
+
+	// A shared endpoint makes both branches active at S0=1.
+	conflict := strings.Replace(src.String(), "Alt S0 2-3", "Alt S0 1-3", 1)
+	db, err = Parse("overlap.dbc", strings.NewReader(conflict))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Messages[0].Encode(values); !errors.Is(err, ErrUnsupportedMessage) {
+		t.Fatalf("overlap: %v", err)
+	}
+	if _, err := Parse("cycle.dbc", strings.NewReader(src.String()+"SG_MUL_VAL_ 1 S0 S31 0-0;\n")); err == nil {
+		t.Fatal("accepted a multiplexer cycle")
+	}
+}
+
 func TestRejectsStructurallyUnsafeDatabases(t *testing.T) {
-	// Each signal selects the next, 17 multiplexers deep.
-	deep := "BU_: ECU\nBO_ 1 Deep: 8 ECU\n SG_ S0 M : 0|1@1+ (1,0) [0|0] \"\" ECU\n"
-	for i := 1; i <= 17; i++ {
-		deep += fmt.Sprintf(" SG_ S%d m0M : %d|1@1+ (1,0) [0|0] \"\" ECU\n", i, i)
-	}
-	for i := 1; i <= 17; i++ {
-		deep += fmt.Sprintf("SG_MUL_VAL_ 1 S%d S%d 0-0;\n", i, i-1)
-	}
 	tests := map[string]string{
 		"orphan signal":        "SG_ Value : 0|8@1+ (1,0) [0|1] \"\" ECU\n",
 		"legacy signal type":   "SGTYPE_ Old : 8@1+ (1,0) [0|1] \"\" 0;\n",
@@ -180,7 +219,6 @@ func TestRejectsStructurallyUnsafeDatabases(t *testing.T) {
 			" SG_ A M : 0|8@1+ (1,0) [0|0] \"\" ECU\n" +
 			" SG_ B M : 8|8@1+ (1,0) [0|0] \"\" ECU\n" +
 			" SG_ Value m1 : 16|8@1+ (1,0) [0|0] \"\" ECU\n",
-		"multiplexers nested 17 deep": deep,
 	}
 
 	for name, source := range tests {

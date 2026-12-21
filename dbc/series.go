@@ -66,7 +66,7 @@ func compileSignalDecoder(message *Message, codec *messageCodec, index int) *Sig
 	// evaluate root-to-leaf.
 	for cur := index; message.Signals[cur].Multiplex != nil; {
 		cond := message.Signals[cur].Multiplex
-		selIdx := codec.signalsByName[cond.Selector]
+		selIdx := codec.parent[cur]
 		selSig := message.Signals[selIdx]
 		checks = append(checks, compiledMuxCheck{
 			selector: selSig,
