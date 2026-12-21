@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strings"
 )
 
@@ -372,8 +373,9 @@ func (si mdfSourceInfo) isCAN() bool {
 }
 
 type mdfConversion struct {
-	kind   uint8
-	values []float64
+	problem string
+	kind    uint8
+	values  []float64
 }
 
 func (c mdfConversion) apply(raw float64) (float64, bool) {
@@ -386,15 +388,35 @@ func (c mdfConversion) apply(raw float64) (float64, bool) {
 		}
 		return raw, true
 	case 2:
-		if len(c.values) >= 6 {
-			num := c.values[0]*raw*raw + c.values[1]*raw + c.values[2]
-			den := c.values[3]*raw*raw + c.values[4]*raw + c.values[5]
-			if math.Abs(den) > 1e-15 {
-				return num / den, true
-			}
+		v := c.values
+		num := v[0]*raw*raw + v[1]*raw + v[2]
+		den := v[3]*raw*raw + v[4]*raw + v[5]
+		if math.Abs(den) <= 1e-15 {
 			return 0, false
 		}
-		return 0, false
+		return num / den, true
+	case 4, 5:
+		if math.IsNaN(raw) || math.IsInf(raw, 0) {
+			return 0, false
+		}
+		// Pairs are sorted by raw value. Clamp outside the table.
+		v := c.values
+		i := 2 * sort.Search(len(v)/2, func(i int) bool { return v[2*i] >= raw })
+		if i == len(v) {
+			return v[i-1], true
+		}
+		if i == 0 || v[i] == raw {
+			return v[i+1], true
+		}
+		lo, hi := v[i-2], v[i]
+		if c.kind == 4 {
+			return v[i-1] + (raw-lo)/(hi-lo)*(v[i+1]-v[i-1]), true
+		}
+		// Nearest neighbour, choosing the lower key on a tie.
+		if raw-lo <= hi-raw {
+			return v[i-1], true
+		}
+		return v[i+1], true
 	default:
 		return 0, false
 	}
@@ -817,7 +839,7 @@ func (b *blockReader) parseConversion(addr uint64) (mdfConversion, error) {
 	}
 	kind := data[0]
 	var values []float64
-	if kind == 1 {
+	if kind == 1 || kind == 2 || kind == 4 || kind == 5 {
 		valCount := int(binary.LittleEndian.Uint16(data[6:8]))
 		const valOffset = 24 // after the header and physical range
 		if valOffset+valCount*8 > len(data) {
@@ -831,6 +853,27 @@ func (b *blockReader) parseConversion(addr uint64) (mdfConversion, error) {
 	conv := mdfConversion{
 		kind:   kind,
 		values: values,
+	}
+	// Validate once per shared CC block, before any group uses it.
+	switch kind {
+	case 0, 1:
+	case 2:
+		if len(values) != 6 {
+			conv.problem = "invalid"
+		}
+	case 4, 5:
+		if len(values) == 0 || len(values)%2 != 0 {
+			conv.problem = "invalid"
+			break
+		}
+		for i := 0; i < len(values); i += 2 {
+			if math.IsNaN(values[i]) || math.IsInf(values[i], 0) || i > 0 && values[i] <= values[i-2] {
+				conv.problem = "invalid"
+				break
+			}
+		}
+	default:
+		conv.problem = "unsupported"
 	}
 	b.ccCache[addr] = conv
 	return conv, nil
