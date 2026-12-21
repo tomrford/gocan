@@ -32,9 +32,16 @@ func BenchmarkMessageCodecCompilation(b *testing.B) {
 					BitLength: test.width, ByteOrder: LittleEndian, Factor: 1,
 				})
 			}
+			indexes := make(map[string]int, len(message.Signals))
+			for i, signal := range message.Signals {
+				indexes[signal.Name] = i
+			}
 			b.ReportAllocs()
 			for b.Loop() {
-				codec := compileMessageCodec(&message)
+				codec, err := compileMessageCodec(&message, indexes)
+				if err != nil {
+					b.Fatal(err)
+				}
 				if codec.err != nil || codec.writeErr != nil {
 					b.Fatalf("compile: %v, %v", codec.err, codec.writeErr)
 				}

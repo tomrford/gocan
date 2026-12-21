@@ -3,6 +3,7 @@ package dbc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -158,6 +159,53 @@ func TestDropsDanglingRecordsWithDiagnostics(t *testing.T) {
 	slices.Sort(lines)
 	if want := []int{2, 6, 7, 10, 12}; !slices.Equal(lines, want) {
 		t.Fatalf("diagnostic lines = %v, want %v: %#v", lines, want, db.Diagnostics)
+	}
+}
+
+func TestDeepMultiplexRoundTrip(t *testing.T) {
+	// Declare children before parents. Leaf and Alt share a byte but
+	// diverge at the root, 32 selectors above Leaf.
+	var src strings.Builder
+	src.WriteString("BO_ 1 Deep: 8 ECU\n SG_ Leaf m0 : 40|8@1+ (1,0) [0|0] \"\" ECU\n SG_ Alt m2 : 40|8@1+ (1,0) [0|0] \"\" ECU\n")
+	values := Values{"Leaf": 42, "S0": 1}
+	for i := 31; i > 0; i-- {
+		fmt.Fprintf(&src, " SG_ S%d m0M : %d|1@1+ (1,0) [0|0] \"\" ECU\n", i, i+1)
+		values[fmt.Sprintf("S%d", i)] = 0
+	}
+	src.WriteString(" SG_ S0 M : 0|2@1+ (1,0) [0|0] \"\" ECU\n")
+	for i := 2; i <= 31; i++ {
+		fmt.Fprintf(&src, "SG_MUL_VAL_ 1 S%d S%d 0-0;\n", i, i-1)
+	}
+	src.WriteString("SG_MUL_VAL_ 1 S1 S0 0-1;\nSG_MUL_VAL_ 1 Leaf S31 0-0;\nSG_MUL_VAL_ 1 Alt S0 2-3;\n")
+	db, err := Parse("deep.dbc", strings.NewReader(src.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &db.Messages[0]
+	frame, err := m.Encode(values)
+	if err != nil || frame.Data[5] != 42 {
+		t.Fatalf("deep encode = %v, %v", frame, err)
+	}
+	assertDecoded(t, m, frame, "Leaf", uint64(42))
+	if err := m.Patch(&frame, Values{"S0": 2, "Alt": 99}); err != nil {
+		t.Fatal(err)
+	}
+	assertDecoded(t, m, frame, "Alt", uint64(99))
+	if _, err := m.DecodePayload(frame.Data[:1], "Leaf"); !errors.Is(err, ErrInactiveSignal) {
+		t.Fatalf("inactive leaf: %v", err)
+	}
+
+	// A shared endpoint makes both branches active at S0=1.
+	conflict := strings.Replace(src.String(), "Alt S0 2-3", "Alt S0 1-3", 1)
+	db, err = Parse("overlap.dbc", strings.NewReader(conflict))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Messages[0].Encode(values); !errors.Is(err, ErrUnsupportedMessage) {
+		t.Fatalf("overlap: %v", err)
+	}
+	if _, err := Parse("cycle.dbc", strings.NewReader(src.String()+"SG_MUL_VAL_ 1 S0 S31 0-0;\n")); err == nil {
+		t.Fatal("accepted a multiplexer cycle")
 	}
 }
 
