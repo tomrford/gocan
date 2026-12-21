@@ -251,6 +251,43 @@ func TestMessageCodecLifecycle(t *testing.T) {
 	}
 }
 
+func TestWideScaledLimitRoundTrip(t *testing.T) {
+	const source = `BO_ 1 Rising: 6 ECU
+ SG_ Level : 0|48@1+ (0.01,0) [0|2814749767106.55] "" ECU
+BO_ 2 Falling: 6 ECU
+ SG_ Level : 0|48@1+ (-0.01,0) [-2814749767106.55|0] "" ECU
+BO_ 3 Exact: 1 ECU
+ SG_ Level : 0|8@1+ (1,4503599627370496) [4503599627370496|4503599627370497] "" ECU
+`
+	db, err := Parse("wide.dbc", strings.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, limit := range []float64{2814749767106.55, -2814749767106.55} {
+		m := &db.Messages[i]
+		full, err := m.Encode(Values{"Level": limit})
+		if err != nil || !bytes.Equal(full.Data[:6], bytes.Repeat([]byte{0xff}, 6)) {
+			t.Fatalf("encode %v: %v, %v", limit, full, err)
+		}
+		decoded, err := m.Decode(full, "Level")
+		if err != nil || decoded == limit {
+			t.Fatalf("decode %v: %v, %v", limit, decoded, err)
+		}
+		again, err := m.Encode(Values{"Level": decoded})
+		if err != nil || again != full {
+			t.Errorf("re-encode %v: %v, %v", decoded, again, err)
+		}
+		outside := math.Nextafter(decoded.(float64), math.Copysign(math.Inf(1), limit))
+		if _, err := m.Encode(Values{"Level": outside}); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("accepted %v beyond the decoded limit", outside)
+		}
+	}
+	// Here one adjacent float is a whole extra raw step.
+	if _, err := db.Messages[2].Encode(Values{"Level": 4503599627370498.0}); !errors.Is(err, ErrInvalidValue) {
+		t.Fatal("accepted the next raw step")
+	}
+}
+
 func TestMultiplexedPatchAndJ1939(t *testing.T) {
 	db := parseFixture(t, "testdata/multiplex_j1939.dbc")
 	multiplexed, ok := db.MessageByName("NestedMux")
