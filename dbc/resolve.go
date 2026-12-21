@@ -399,10 +399,10 @@ func (r *resolver) resolveMultiplexing() error {
 }
 
 func (r *resolver) resolveFrameFormats() error {
-	protocol := effectiveAttribute(r.db.Attributes, r.definition("ProtocolType"))
+	protocol := r.effectiveAttribute(r.db.Attributes, "ProtocolType")
 	for index := range r.db.Messages {
 		message := &r.db.Messages[index]
-		format := effectiveAttribute(message.Attributes, r.definition("VFrameFormat"))
+		format := r.effectiveAttribute(message.Attributes, "VFrameFormat")
 		if format != nil {
 			resolved, err := frameFormat(*format)
 			if err != nil {
@@ -426,7 +426,7 @@ func (r *resolver) resolveFrameFormats() error {
 		}
 		// CANFD_BRS has no meaning for a classical message, even when an
 		// exporter gives the message-scoped attribute a database-wide default.
-		brs := effectiveAttribute(message.Attributes, r.definition("CANFD_BRS"))
+		brs := r.effectiveAttribute(message.Attributes, "CANFD_BRS")
 		if brs != nil && (message.Format == FrameFormatStandardCANFD || message.Format == FrameFormatExtendedCANFD) {
 			switch {
 			case brs.Integer == 0 && (brs.Text == "" || brs.Text == "0"):
@@ -518,12 +518,14 @@ func (r *resolver) diag(pos Position, keyword, format string, args ...any) {
 	})
 }
 
-func (r *resolver) definition(name string) *AttributeDefinition {
-	index, exists := r.definitions[name]
-	if !exists {
-		return nil
+func (r *resolver) effectiveAttribute(values map[string]AttributeValue, name string) *AttributeValue {
+	if value, exists := values[name]; exists {
+		return &value
 	}
-	return &r.db.AttributeDefinitions[index]
+	if index, exists := r.definitions[name]; exists {
+		return r.db.AttributeDefinitions[index].Default
+	}
+	return nil
 }
 
 func normalizeID(raw uint32) (uint32, bool, error) {
@@ -696,16 +698,6 @@ func inferLiteral(raw rawLiteral) (AttributeValue, error) {
 		return AttributeValue{}, fmt.Errorf("invalid integer %q", raw.text)
 	}
 	return AttributeValue{Kind: AttributeKindInteger, Integer: value}, nil
-}
-
-func effectiveAttribute(values map[string]AttributeValue, definition *AttributeDefinition) *AttributeValue {
-	if definition == nil {
-		return nil
-	}
-	if value, exists := values[definition.Name]; exists {
-		return &value
-	}
-	return definition.Default
 }
 
 func frameFormat(value AttributeValue) (FrameFormat, error) {

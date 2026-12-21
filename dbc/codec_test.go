@@ -137,6 +137,54 @@ func TestMessageCodecLifecycle(t *testing.T) {
 	}
 	assertDecoded(t, floatStatus, floatFrame, "Ratio", 0.25)
 
+	// A declared limit encodes even when its raw value does not scale back
+	// exactly (1023*0.1 is 102.30000000000001), and a decoded value encodes
+	// back to the same bits.
+	gauge, ok := db.MessageByName("Gauge")
+	if !ok {
+		t.Fatal("Gauge message was not resolved")
+	}
+	gaugeFrame, err := gauge.Encode(Values{"Level": 102.3, "Ratio": 2.55})
+	if err != nil {
+		t.Fatalf("Encode Gauge at its declared maxima: %v", err)
+	}
+	wantGaugeData := [gocan.MaxDataLength]byte{0xff, 0x03, 0xff}
+	if gaugeFrame.Data != wantGaugeData {
+		t.Fatalf("encoded Gauge data = % x, want % x", gaugeFrame.Data[:3], wantGaugeData[:3])
+	}
+	for _, name := range []string{"Level", "Ratio"} {
+		decoded, err := gauge.Decode(gaugeFrame, name)
+		if err != nil {
+			t.Fatalf("Decode Gauge %s: %v", name, err)
+		}
+		if err := gauge.Patch(&gaugeFrame, Values{name: decoded}); err != nil || gaugeFrame.Data != wantGaugeData {
+			t.Fatalf("Patch Gauge %s with its decoded value %v = % x, %v; want % x", name, decoded, gaugeFrame.Data[:3], err, wantGaugeData[:3])
+		}
+	}
+	for _, level := range []float64{-0.04, 102.34, 102.4} {
+		if _, err := gauge.Encode(Values{"Level": level, "Ratio": 0.0}); !errors.Is(err, ErrInvalidValue) {
+			t.Fatalf("Encode Gauge Level %v error = %v, want ErrInvalidValue", level, err)
+		}
+	}
+
+	// The minimum lies between steps. It rounds to -10.1 on the wire,
+	// but requesting -10.1 directly is outside the physical range.
+	falling, ok := db.MessageByName("Falling")
+	if !ok {
+		t.Fatal("Falling message was not resolved")
+	}
+	for _, input := range []float64{-10.06, -10.06 - 5e-8} {
+		frame, err := falling.Encode(Values{"Level": input})
+		if err != nil || frame.Data[0] != 101 {
+			t.Fatalf("Encode Falling %v = %v, %v, want raw 101", input, frame, err)
+		}
+	}
+	for _, input := range []float64{-10.06 - 2e-7, -10.1} {
+		if _, err := falling.Encode(Values{"Level": input}); !errors.Is(err, ErrInvalidValue) {
+			t.Fatalf("Encode Falling %v error = %v, want ErrInvalidValue", input, err)
+		}
+	}
+
 	signedStatus, ok := db.MessageByName("SignedStatus")
 	if !ok {
 		t.Fatal("SignedStatus message was not resolved")
@@ -295,6 +343,27 @@ func TestMultiplexedPatchAndJ1939(t *testing.T) {
 	if _, err := j1939.Decode(j1939Frame, "Coolant"); !errors.Is(err, ErrFrameMismatch) {
 		t.Fatal("decoded another PGN")
 	}
+}
+
+func TestFrameAttributesWithoutDefinitions(t *testing.T) {
+	const source = `BO_ 512 Example: 2 ECU
+ SG_ Counter : 0|8@1+ (1,0) [0|255] "" ECU
+BA_ "VFrameFormat" BO_ 512 14;
+BA_ "CANFD_BRS" BO_ 512 1;
+`
+	db, err := Parse("short-fd.dbc", strings.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := &db.Messages[0]
+	frame, err := message.Encode(Values{"Counter": uint64(42)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Flags != gocan.FrameFD|gocan.FrameBitRateSwitch || frame.DLC != 2 {
+		t.Fatalf("encoded flags %v and DLC %d, want FD with BRS and DLC 2", frame.Flags, frame.DLC)
+	}
+	assertDecoded(t, message, frame, "Counter", uint64(42))
 }
 
 func TestClassicIgnoresCANFDBRSDefault(t *testing.T) {
