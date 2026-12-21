@@ -284,7 +284,8 @@ func (capture *Capture) Series(key FrameKey, r Range) (iter.Seq[FrameEvent], Cur
 	capture.mu.RLock()
 	chunks := capture.chunks
 	activeView := capture.active.view()
-	activeState := capture.active.keyStates[key]
+	keyIndex := capture.keyIndexLocked(key)
+	activeState := capture.active.keyState(keyIndex)
 	generation := capture.generation
 	pruneSeam := capture.pruneSeam
 	capture.mu.RUnlock()
@@ -297,15 +298,15 @@ func (capture *Capture) Series(key FrameKey, r Range) (iter.Seq[FrameEvent], Cur
 		return emptySeq[FrameEvent], next, nil
 	}
 	if !window.hasActive {
-		activeState = captureKeyState{}
+		activeState = captureIndexState{}
 	}
-	return seriesIter{window: window, key: key, activeState: activeState}.yield, next, nil
+	return seriesIter{window: window, keyIndex: keyIndex, activeState: activeState}.yield, next, nil
 }
 
 type seriesIter struct {
 	window      captureWindow
-	key         FrameKey
-	activeState captureKeyState
+	keyIndex    uint32
+	activeState captureIndexState
 }
 
 func matchFrameKeyIndex(record captureRecord, keyIndex uint32) bool {
@@ -321,21 +322,21 @@ func (it seriesIter) yield(yield func(FrameEvent) bool) {
 	count := it.window.chunkCount()
 	for i := range count {
 		var view captureView
-		var state captureKeyState
+		var state captureIndexState
 		if it.window.hasActive && i == count-1 {
 			view, state = it.window.activeView, it.activeState
 		} else {
 			chunk := it.window.sealedAt(i)
-			view, state = chunk.view(), chunk.keyStates[it.key]
+			view, state = chunk.view(), chunk.keyState(it.keyIndex)
 		}
 		from, to := it.window.boundsAt(i, len(view.records))
 		var ok bool
 		heapIdx, ok = yieldIndexedChunk(
 			view,
-			state.captureIndexState,
+			state,
 			from,
 			to,
-			state.index,
+			it.keyIndex,
 			matchFrameKeyIndex,
 			captureView.frameAt,
 			heapIdx,

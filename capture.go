@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -18,6 +17,8 @@ const (
 	maxCaptureChunkPayloadCapacity     = 4 << 20
 
 	noCaptureRecord = ^uint32(0)
+	// noCaptureKey is the key index of a FrameKey the capture has not interned.
+	noCaptureKey = ^uint32(0)
 )
 
 // Capture stores explicitly managed, multi-bus frames and events in append
@@ -44,10 +45,13 @@ type Capture struct {
 	nextFor        *captureChunk
 	nextRecordCap  int
 	nextPayloadCap int
-	latest         map[FrameKey]FrameEvent
-	latestStates   map[BusID]Event
-	waiters        map[FrameKey]*captureWaiter
-	length         int
+	// keyIndexes interns each FrameKey appended since NewCapture or Clear to a
+	// dense index into the active chunk's keys and keyStates, and into latest.
+	keyIndexes   map[FrameKey]uint32
+	latest       []FrameEvent
+	latestStates map[BusID]Event
+	waiters      map[FrameKey]*captureWaiter
+	length       int
 	// pruneSeam keeps the last discarded record's cursor usable as a read boundary.
 	pruneSeam Cursor
 }
@@ -69,7 +73,7 @@ func NewCapture() *Capture {
 			initialCaptureChunkRecordCapacity*2,
 			initialCaptureChunkPayloadCapacity*2,
 		),
-		latest:       make(map[FrameKey]FrameEvent),
+		keyIndexes:   make(map[FrameKey]uint32),
 		latestStates: make(map[BusID]Event),
 	}
 }
@@ -97,8 +101,9 @@ type captureRecord struct {
 }
 
 // frameRecordData is the typed frame view of a capture record. Direction is
-// retained once in the key table rather than in every record. Previous links
-// to the prior frame with the same key in the same chunk, or noCaptureRecord.
+// retained once in the key table rather than in every record. KeyIndex is the
+// key's interned index. Previous links to the prior frame with the same key in
+// the same chunk, or noCaptureRecord.
 type frameRecordData struct {
 	payloadOffset uint32
 	keyIndex      uint32
@@ -175,10 +180,15 @@ func (record captureRecord) eventData() eventRecordData {
 	}
 }
 
+// captureChunk holds one run of records. keys and keyStates are indexed by
+// interned key index. Chunks of one generation share the keys array, each
+// seeing the prefix interned by the time it was sealed. keyStates is the
+// chunk's own and stops changing once the chunk is sealed; an index beyond its
+// length has no frames in the chunk.
 type captureChunk struct {
 	sequence     uint32
 	keys         []FrameKey
-	keyStates    map[FrameKey]captureKeyState
+	keyStates    []captureIndexState
 	eventStates  map[BusID]captureIndexState
 	records      []captureRecord
 	payload      []byte
@@ -191,11 +201,6 @@ type captureIndexState struct {
 	count      uint32
 }
 
-type captureKeyState struct {
-	index uint32
-	captureIndexState
-}
-
 type captureWaiter struct {
 	ready  chan struct{}
 	count  int
@@ -205,7 +210,6 @@ type captureWaiter struct {
 
 func newCaptureChunk(recordCapacity, payloadCapacity int) *captureChunk {
 	return &captureChunk{
-		keyStates:   make(map[FrameKey]captureKeyState),
 		eventStates: make(map[BusID]captureIndexState),
 		records:     make([]captureRecord, 0, recordCapacity),
 		payload:     make([]byte, 0, payloadCapacity),
@@ -288,6 +292,13 @@ func locateCursor(
 		return 0, 0, &CursorOutOfRangeError{Cursor: cursor}
 	}
 	return index, int(cursor.record), nil
+}
+
+func (chunk *captureChunk) keyState(keyIndex uint32) captureIndexState {
+	if uint64(keyIndex) >= uint64(len(chunk.keyStates)) {
+		return captureIndexState{}
+	}
+	return chunk.keyStates[keyIndex]
 }
 
 func (chunk *captureChunk) appendPayload(data []byte) uint32 {
@@ -388,6 +399,8 @@ func (capture *Capture) rotate(payloadLength int) {
 		next = newCaptureChunk(recordCapacity, payloadCapacity)
 	}
 	next.sequence = filled.sequence + 1
+	next.keys = filled.keys
+	next.keyStates = make([]captureIndexState, len(filled.keys))
 	capture.active = next
 	capture.chunks = append(capture.chunks, capture.active)
 	recordCapacity, payloadCapacity := nextChunkCapacities(capture.active, len(filled.records), len(filled.payload))
@@ -511,15 +524,18 @@ func (capture *Capture) appendFrame(event FrameEvent, live bool) error {
 	capture.rotate(payloadLength)
 	chunk := capture.active
 
-	keyState, ok := chunk.keyStates[key]
+	keyIndex, ok := capture.keyIndexes[key]
 	if !ok {
-		keyState = captureKeyState{
-			index: uint32(len(chunk.keys)),
-			captureIndexState: captureIndexState{
-				lastRecord: noCaptureRecord,
-			},
-		}
+		keyIndex = uint32(len(chunk.keys))
+		capture.keyIndexes[key] = keyIndex
 		chunk.keys = append(chunk.keys, key)
+		chunk.keyStates = append(chunk.keyStates, captureIndexState{})
+		capture.latest = append(capture.latest, FrameEvent{})
+	}
+	keyState := &chunk.keyStates[keyIndex]
+	previous := noCaptureRecord
+	if keyState.count > 0 {
+		previous = keyState.lastRecord
 	}
 	payloadOffset := chunk.appendPayload(event.Frame.Data[:payloadLength])
 	recordIndex := uint32(len(chunk.records))
@@ -527,8 +543,8 @@ func (capture *Capture) appendFrame(event FrameEvent, live bool) error {
 		timestamp,
 		frameRecordData{
 			payloadOffset: payloadOffset,
-			keyIndex:      keyState.index,
-			previous:      keyState.lastRecord,
+			keyIndex:      keyIndex,
+			previous:      previous,
 			dlc:           event.Frame.DLC,
 			flags:         event.Frame.Flags,
 		},
@@ -536,15 +552,16 @@ func (capture *Capture) appendFrame(event FrameEvent, live bool) error {
 	chunk.updateBounds(recordIndex, timestamp)
 	keyState.lastRecord = recordIndex
 	keyState.count++
-	chunk.keyStates[key] = keyState
 
-	capture.latest[key] = event
+	capture.latest[keyIndex] = event
 	capture.length++
-	capture.wakeWaitersLocked(key, event, Cursor{
-		generation: capture.generation,
-		chunk:      chunk.sequence,
-		record:     recordIndex,
-	})
+	if len(capture.waiters) > 0 {
+		capture.wakeWaitersLocked(key, event, Cursor{
+			generation: capture.generation,
+			chunk:      chunk.sequence,
+			record:     recordIndex,
+		})
+	}
 	return nil
 }
 
@@ -633,8 +650,11 @@ func (capture *Capture) Latest(key FrameKey) (FrameEvent, bool) {
 	capture.mu.RLock()
 	defer capture.mu.RUnlock()
 
-	event, ok := capture.latest[key]
-	return event, ok
+	keyIndex, ok := capture.keyIndexes[key]
+	if !ok {
+		return FrameEvent{}, false
+	}
+	return capture.latest[keyIndex], true
 }
 
 // LatestControllerState returns an owned copy of the latest EventControllerState
@@ -798,23 +818,33 @@ func (capture *Capture) Next(ctx context.Context, key FrameKey, cursor Cursor) (
 
 // Sealed chunks are immutable; activeView and activeState are frozen under mu.
 type nextSearch struct {
-	key         FrameKey
+	keyIndex    uint32
 	generation  uint64
 	chunks      []*captureChunk
 	activeView  captureView
-	activeState captureKeyState
+	activeState captureIndexState
 	start       int
 	boundary    int
 	err         error
 }
 
+// keyIndexLocked returns key's interned index, or noCaptureKey when no frame
+// with that key has been appended since NewCapture or Clear.
+func (capture *Capture) keyIndexLocked(key FrameKey) uint32 {
+	if keyIndex, ok := capture.keyIndexes[key]; ok {
+		return keyIndex
+	}
+	return noCaptureKey
+}
+
 func (capture *Capture) nextSearchLocked(key FrameKey, cursor Cursor) nextSearch {
+	keyIndex := capture.keyIndexLocked(key)
 	search := nextSearch{
-		key:         key,
+		keyIndex:    keyIndex,
 		generation:  capture.generation,
 		chunks:      capture.chunks,
 		activeView:  capture.active.view(),
-		activeState: capture.active.keyStates[key],
+		activeState: capture.active.keyState(keyIndex),
 	}
 	search.start, search.boundary, search.err = locateCursor(
 		cursor,
@@ -826,12 +856,12 @@ func (capture *Capture) nextSearchLocked(key FrameKey, cursor Cursor) nextSearch
 	return search
 }
 
-func (search nextSearch) chunkAt(index int) (captureView, captureKeyState) {
+func (search nextSearch) chunkAt(index int) (captureView, captureIndexState) {
 	if index == len(search.chunks)-1 {
 		return search.activeView, search.activeState
 	}
 	chunk := search.chunks[index]
-	return chunk.view(), chunk.keyStates[search.key]
+	return chunk.view(), chunk.keyState(search.keyIndex)
 }
 
 func (search nextSearch) find() (FrameEvent, Cursor, bool) {
@@ -913,19 +943,29 @@ func (chunk *captureChunk) updateBounds(recordIndex uint32, timestamp int64) {
 func (capture *Capture) Keys() []FrameKey {
 	capture.mu.RLock()
 	chunks := capture.chunks
-	activeKeys := capture.active.keys
+	interned := capture.active.keys
+	retained := make([]bool, len(interned))
+	// The active chunk's key states change with every append, so read them
+	// before releasing the mutex.
+	for keyIndex, state := range capture.active.keyStates {
+		retained[keyIndex] = state.count > 0
+	}
 	capture.mu.RUnlock()
 
-	seen := make(map[FrameKey]struct{}, len(activeKeys))
 	for _, chunk := range chunks[:len(chunks)-1] {
-		for _, key := range chunk.keys {
-			seen[key] = struct{}{}
+		for keyIndex, state := range chunk.keyStates {
+			if state.count > 0 {
+				retained[keyIndex] = true
+			}
 		}
 	}
-	for _, key := range activeKeys {
-		seen[key] = struct{}{}
+	var keys []FrameKey
+	for keyIndex, ok := range retained {
+		if ok {
+			keys = append(keys, interned[keyIndex])
+		}
 	}
-	return slices.SortedFunc(maps.Keys(seen), func(a, b FrameKey) int {
+	slices.SortFunc(keys, func(a, b FrameKey) int {
 		extended := 0
 		if a.Extended != b.Extended {
 			extended = -1
@@ -935,6 +975,7 @@ func (capture *Capture) Keys() []FrameKey {
 		}
 		return cmp.Or(cmp.Compare(a.Bus, b.Bus), cmp.Compare(a.ID, b.ID), extended, cmp.Compare(a.Direction, b.Direction))
 	})
+	return keys
 }
 
 // TimeBounds returns the earliest and latest timestamps across all retained
@@ -1013,7 +1054,10 @@ func (capture *Capture) Clear() {
 	capture.generation = captureEpochs.Add(1)
 	capture.active = fresh
 	capture.chunks = []*captureChunk{fresh}
-	clear(capture.latest)
+	// The fresh chunk starts a new key table, so a snapshot taken before Clear
+	// keeps resolving its key indexes against the table it observed.
+	clear(capture.keyIndexes)
+	capture.latest = capture.latest[:0]
 	clear(capture.latestStates)
 	capture.length = 0
 	capture.pruneSeam = Cursor{}

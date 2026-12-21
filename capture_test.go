@@ -168,7 +168,7 @@ func newTestCapture(recordCapacity, payloadCapacity int) *Capture {
 		generation:   captureEpochs.Add(1),
 		chunks:       []*captureChunk{active},
 		active:       active,
-		latest:       make(map[FrameKey]FrameEvent),
+		keyIndexes:   make(map[FrameKey]uint32),
 		latestStates: make(map[BusID]Event),
 	}
 }
