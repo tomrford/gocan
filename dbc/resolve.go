@@ -431,6 +431,8 @@ func (r *resolver) resolveFrameFormats() error {
 		brs := r.effectiveAttribute(message.Attributes, "CANFD_BRS")
 		if brs != nil && (message.Format == FrameFormatStandardCANFD || message.Format == FrameFormatExtendedCANFD) {
 			switch {
+			case brs.Kind == AttributeKindFloat:
+				return semanticError(r.messagePositions[index], "BA_", "message %q: unsupported floating-point CANFD_BRS value %g", message.Name, brs.Float)
 			case brs.Integer == 0 && (brs.Text == "" || brs.Text == "0"):
 				message.bitRateSwitch = false
 			case brs.Integer == 1 || brs.Text == "1":
@@ -632,7 +634,7 @@ func resolveLiteral(raw rawLiteral, definition AttributeDefinition) (AttributeVa
 			}
 			return value, nil
 		}
-		index, err := strconv.ParseInt(raw.text, 0, 64)
+		index, err := strconv.ParseInt(raw.text, 10, 64)
 		if err != nil {
 			return AttributeValue{}, fmt.Errorf("invalid enum index %q", raw.text)
 		}
@@ -644,7 +646,7 @@ func resolveLiteral(raw rawLiteral, definition AttributeDefinition) (AttributeVa
 		if raw.isString {
 			return AttributeValue{}, fmt.Errorf("expected an integer")
 		}
-		integer, err := strconv.ParseInt(raw.text, 0, 64)
+		integer, err := strconv.ParseInt(raw.text, 10, 64)
 		if err != nil {
 			return AttributeValue{}, fmt.Errorf("invalid integer %q", raw.text)
 		}
@@ -675,7 +677,7 @@ func inferLiteral(raw rawLiteral) (AttributeValue, error) {
 		}
 		return AttributeValue{Kind: AttributeKindFloat, Float: value}, nil
 	}
-	value, err := strconv.ParseInt(raw.text, 0, 64)
+	value, err := strconv.ParseInt(raw.text, 10, 64)
 	if err != nil {
 		return AttributeValue{}, fmt.Errorf("invalid integer %q", raw.text)
 	}
@@ -694,6 +696,14 @@ func frameFormat(value AttributeValue) (FrameFormat, error) {
 		return FrameFormatExtendedCANFD, nil
 	case "J1939PG":
 		return FrameFormatJ1939, nil
+	}
+	// A string or float has no integer index. Its zero-value Integer
+	// field must not turn an unknown format into explicit classical CAN.
+	switch value.Kind {
+	case AttributeKindString:
+		return FrameFormatUnknown, fmt.Errorf("unsupported VFrameFormat %q", value.Text)
+	case AttributeKindFloat:
+		return FrameFormatUnknown, fmt.Errorf("unsupported floating-point VFrameFormat %g", value.Float)
 	}
 	switch value.Integer {
 	case 0:
