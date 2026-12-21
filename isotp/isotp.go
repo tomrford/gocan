@@ -29,7 +29,9 @@ const (
 )
 
 var (
-	// ErrProtocol identifies malformed or unexpected ISO-TP traffic.
+	// ErrProtocol identifies malformed ISO-TP traffic, a Consecutive Frame out
+	// of sequence, or a reserved frame type. Frames that no operation awaits are
+	// ignored rather than reported; see Receive.
 	ErrProtocol = errors.New("isotp: protocol error")
 	// ErrExchangeClosed identifies an operation on a closed Exchange, and is the
 	// error reported to a Next call that Close cancelled.
@@ -98,6 +100,10 @@ type Config struct {
 // Link binds one ISO-TP transmit and receive identifier to a raw CAN bus.
 // Use one Link per endpoint, exclusively owning its transmit ID during operations.
 // Links with overlapping bus and receive addresses cannot distinguish traffic.
+//
+// Link uses half-duplex transfers. A segmented send owns the receive path
+// while it waits for Flow Control. It cannot reassemble an independent
+// incoming payload at the same time.
 //
 // Link maintains one receive position. Begin and segmented Send reposition it to
 // the accepted first frame, and Reset discards unread captured traffic by
@@ -209,7 +215,8 @@ func New(bus gocan.Bus, config Config) (*Link, error) {
 
 // Send transmits one complete ISO-TP payload and returns when the local bus has
 // accepted every frame. This does not confirm delivery to the peer. The Link is
-// free again once Send returns.
+// free again once Send returns. While waiting for Flow Control, Send ignores
+// Single, First and Consecutive Frames without restarting the timeout.
 //
 // A segmented payload additionally repositions the receive position so that
 // only Flow Control sent in reply to this payload can satisfy it.
@@ -238,6 +245,11 @@ func (link *Link) Send(ctx context.Context, payload []byte) error {
 
 // Receive waits for and reassembles the next complete ISO-TP payload sent to
 // this link, advancing its receive position.
+//
+// Receive ignores stray Consecutive Frames before a payload starts and
+// Flow Control throughout reception. Ignored frames do not restart a timer.
+// A new Single or First Frame replaces an incomplete payload without
+// reporting the interruption. Exchange.Next follows the same rules.
 func (link *Link) Receive(ctx context.Context) ([]byte, error) {
 	if err := link.acquire(ctx, link.receiving); err != nil {
 		return nil, err
