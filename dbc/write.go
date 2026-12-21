@@ -208,7 +208,7 @@ func (db *Database) Write(w io.Writer) error {
 
 	for index := range db.Messages {
 		message := &db.Messages[index]
-		transmitter := "Vector__XXX"
+		transmitter := noNode
 		if len(message.Transmitters) > 0 {
 			transmitter = name(message.Transmitters[0])
 		}
@@ -243,6 +243,9 @@ func (db *Database) Write(w io.Writer) error {
 			fmt.Fprintf(&b, " SG_ %s%s : %d|%d@%c%c (%s,%s) [%s|%s] %s", name(signal.Name), marker,
 				signal.StartBit, signal.BitLength, order, sign, number(signal.Factor), number(signal.Offset),
 				number(signal.Minimum), number(signal.Maximum), quote(signal.Unit))
+			if len(signal.Receivers) == 0 {
+				b.WriteString(" " + noNode)
+			}
 			for receiverIndex, receiver := range signal.Receivers {
 				separator := ","
 				if receiverIndex == 0 {
