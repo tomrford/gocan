@@ -8,6 +8,8 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +198,74 @@ type recordRecorder struct {
 
 func (r recordRecorder) WriteFrame(f gocan.FrameEvent) error { r.onFrame(f); return nil }
 func (r recordRecorder) WriteEvent(e gocan.Event) error      { r.onEvent(e); return nil }
+
+func TestTimeMasterConversions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   byte
+		values []float64
+		wantMS []int64
+	}{
+		{"linear", 1, []float64{0, .001}, []int64{0, 1, 2, 3, 4}},
+		{"rational", 2, []float64{1, 1, 2, 0, 0, 1000}, []int64{2, 4, 8, 14, 22}},
+		{"interpolated", 4, []float64{1, .010, 3, .030}, []int64{10, 10, 20, 30, 30}},
+		{"nearest", 5, []float64{1, .010, 3, .030}, []int64{10, 10, 10, 30, 30}},
+		{"unsupported", 3, nil, nil},
+		{"missing_coefficient", 2, []float64{0, 1}, nil},
+		{"unpaired_table", 4, []float64{1, .010, 3}, nil},
+		{"unordered_table", 5, []float64{3, .010, 1, .030}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newMDFTestBuilder(nil)
+			cc := make([]byte, 24)
+			cc[0] = tc.kind
+			binary.LittleEndian.PutUint16(cc[6:], uint16(len(tc.values)))
+			for _, value := range tc.values {
+				cc = binary.LittleEndian.AppendUint64(cc, math.Float64bits(value))
+			}
+			conversion := b.block("##CC", make([]uint64, 4), cc)
+			// Each row holds a raw time, bus, identifier and zero DLC.
+			dlc := b.cn("CAN_DataFrame.DLC", 0, 0, 0, 0, 0, 0, 0, 3, 8, 0, 0)
+			id := b.cn("CAN_DataFrame.ID", dlc, 0, 0, 0, 0, 0, 0, 2, 8, 0, 0)
+			bus := b.cn("CAN_DataFrame.BusChannel", id, 0, 0, 0, 0, 0, 0, 1, 8, 0, 0)
+			frame := b.cn("CAN_DataFrame", 0, bus, 0, 0, 0, 0, 10, 1, 24, 0, 0)
+			master := b.cn("time", frame, 0, 0, 0, 2, 1, 0, 0, 8, 0, 0)
+			binary.LittleEndian.PutUint64(b.buf.Bytes()[master+24+4*8:], conversion)
+			group := make([]byte, 32)
+			group[8], group[16], group[18], group[24] = 5, 6, '.', 4
+			cg := b.block("##CG", []uint64{0, master, b.text("CAN_DataFrame"), 0, 0, 0}, group)
+			var rows []byte
+			for i := range byte(5) {
+				rows = append(rows, i, 1, i+10, 0)
+			}
+			data := b.block("##DT", nil, rows)
+			raw := b.finish(b.block("##DG", []uint64{0, cg, data, 0}, make([]byte, 8)))
+			capture, meta, err := mf4.Load(bytes.NewReader(raw), int64(len(raw)), mf4.ReadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantMS == nil {
+				want := "invalid time conversion type "
+				if tc.kind == 3 {
+					want = "unsupported time conversion type "
+				}
+				if capture.Len() != 0 || len(meta.Diagnostics) != 1 || !strings.Contains(meta.Diagnostics[0].Message, want+strconv.Itoa(int(tc.kind))) {
+					t.Fatalf("records = %d, diagnostics = %v", capture.Len(), meta.Diagnostics)
+				}
+				return
+			}
+			frames, _, err := capture.Frames(gocan.Range{})
+			if err != nil || capture.Len() != len(tc.wantMS) || len(meta.Diagnostics) != 0 {
+				t.Fatalf("records = %d, diagnostics = %v, err = %v", capture.Len(), meta.Diagnostics, err)
+			}
+			for i, event := range slices.Collect(frames) {
+				if event.Frame.ID != uint32(i+10) || !event.Timestamp.Equal(time.UnixMilli(tc.wantMS[i])) {
+					t.Fatalf("frame %d = %+v, want %d ms", i, event, tc.wantMS[i])
+				}
+			}
+		})
+	}
+}
 
 func TestReaderErrorsLimitsAndAdvancedBlocks(t *testing.T) {
 	t.Run("unfinalized_and_version_errors", func(t *testing.T) {

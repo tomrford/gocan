@@ -96,6 +96,10 @@ func Load(input io.ReaderAt, size int64, opts ReadOptions) (*gocan.Capture, Meta
 // MDF 4 file into dst in chronological order across data groups, channel groups,
 // and event markers.
 //
+// Time masters support identity, linear, rational and value-to-value table
+// conversions with or without interpolation. Other conversion types cause
+// the channel group to be skipped with one diagnostic.
+//
 // Non-CAN (decoded measurement) channel groups, external or oversized DBC
 // attachments, ARXML attachments, and individual malformed records are recorded
 // as Diagnostics rather than failing the read.
@@ -183,6 +187,10 @@ func Read(input io.ReaderAt, size int64, dst gocan.RecordWriter, opts ReadOption
 			plan, kind := buildRawPlan(cg)
 			switch kind {
 			case groupKindCAN:
+				if conv := plan.time.conversion; conv.problem != "" {
+					r.addDiagnostic(int64(cg.address), "channel group %q has %s time conversion type %d (skipped)", cg.name, conv.problem, conv.kind)
+					continue
+				}
 				if plan.dataBytes != nil && plan.dataBytes.channelType == 1 {
 					if _, isSiblingCG := vlsdCGAddrs[plan.dataBytes.dataAddr]; isSiblingCG {
 						plan.vlsdCGAddr = plan.dataBytes.dataAddr
