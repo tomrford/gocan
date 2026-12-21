@@ -1,10 +1,12 @@
 package dbc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 
 	"github.com/tomrford/gocan"
 	"github.com/tomrford/gocan/internal/scalar"
@@ -45,7 +47,8 @@ type messageCodec struct {
 	// signals is the first element of the signal storage the codec compiled.
 	signals       *Signal
 	signalsByName map[string]int
-	constraints   []map[int][]MultiplexRange
+	parent        []int // selector index, or -1 for an unconditional signal
+	order         []int // selectors before the signals they gate
 	selectors     []bool
 	choices       [][]scalar.Choice
 	err           error
@@ -159,9 +162,10 @@ func (message *Message) SignalByName(name string) (*Signal, bool) {
 }
 
 // Encode constructs a complete raw frame from the values of every signal
-// active on the selected multiplexing path. A scaled physical value is
-// quantized to the nearest raw value, so Decode can differ from the encoded
-// input by up to half a scale step. The message must fit one CAN frame; use
+// active on the selected multiplexing path. For scaled integers, limits apply
+// to the input before rounding to the nearest raw value. Decode can differ
+// by up to half a step, even across a limit.
+// The message must fit one CAN frame; use
 // EncodePayload for transported messages. Signals wider than 64 bits are not
 // supported by the codec.
 func (message *Message) Encode(values Values) (gocan.Frame, error) {
@@ -373,12 +377,14 @@ func (codec *messageCodec) matches(signals []Signal) bool {
 	return codec.indexes(signals)
 }
 
-func compileMessageCodec(message *Message) *messageCodec {
+func compileMessageCodec(message *Message, indexes map[string]int) (*messageCodec, error) {
 	codec := &messageCodec{
-		signalsByName: make(map[string]int, len(message.Signals)),
-		constraints:   make([]map[int][]MultiplexRange, len(message.Signals)),
+		signalsByName: indexes,
 		selectors:     make([]bool, len(message.Signals)),
 		choices:       make([][]scalar.Choice, len(message.Signals)),
+	}
+	if err := codec.resolveSelectors(message); err != nil {
+		return nil, err
 	}
 	if len(message.Signals) > 0 {
 		codec.signals = &message.Signals[0]
@@ -386,11 +392,11 @@ func compileMessageCodec(message *Message) *messageCodec {
 	for index, signal := range message.Signals {
 		if signal.BitLength > 64 {
 			codec.err = fmt.Errorf("signal %q exceeds the 64-bit codec representation", signal.Name)
-			return codec
+			return codec, nil
 		}
 		if signal.ByteOrder != BigEndian && signal.ByteOrder != LittleEndian {
 			codec.err = fmt.Errorf("signal %q has unsupported byte order %v", signal.Name, signal.ByteOrder)
-			return codec
+			return codec, nil
 		}
 		if len(signal.Values) > 0 {
 			choices := make([]scalar.Choice, len(signal.Values))
@@ -399,7 +405,6 @@ func compileMessageCodec(message *Message) *messageCodec {
 			}
 			codec.choices[index] = choices
 		}
-		codec.signalsByName[signal.Name] = index
 		codec.selectors[index] = signal.IsMultiplexer
 		if codec.writeErr == nil && (signal.Factor == 0 || math.IsNaN(signal.Factor) || math.IsInf(signal.Factor, 0) ||
 			math.IsNaN(signal.Offset) || math.IsInf(signal.Offset, 0)) {
@@ -408,14 +413,6 @@ func compileMessageCodec(message *Message) *messageCodec {
 		if signal.Minimum > signal.Maximum && codec.writeErr == nil {
 			codec.writeErr = fmt.Errorf("signal %q has minimum greater than maximum", signal.Name)
 		}
-	}
-	for index := range message.Signals {
-		constraints, err := codec.signalConstraints(message, index, make(map[int]bool))
-		if err != nil {
-			codec.err = err
-			return codec
-		}
-		codec.constraints[index] = constraints
 	}
 	for index, isSelector := range codec.selectors {
 		if !isSelector {
@@ -431,33 +428,45 @@ func compileMessageCodec(message *Message) *messageCodec {
 	if err := codec.validateOverlaps(message); err != nil && codec.writeErr == nil {
 		codec.writeErr = err
 	}
-	return codec
+	return codec, nil
 }
 
-func (codec *messageCodec) signalConstraints(message *Message, index int, visiting map[int]bool) (map[int][]MultiplexRange, error) {
-	if visiting[index] {
-		return nil, fmt.Errorf("multiplexer cycle includes signal %q", message.Signals[index].Name)
+// Each signal has at most one parent. Finish a chain as soon as it joins
+// an already ordered one. Revisiting an unfinished signal means a cycle.
+func (codec *messageCodec) resolveSelectors(message *Message) error {
+	n := len(message.Signals)
+	codec.parent = make([]int, n)
+	codec.order = make([]int, 0, n)
+	const (
+		unseen = iota
+		visiting
+		done
+	)
+	state := make([]byte, n)
+	var path []int
+	for start := range message.Signals {
+		path = path[:0]
+		for i := start; i >= 0 && state[i] != done; i = codec.parent[i] {
+			if state[i] == visiting {
+				return fmt.Errorf("multiplexer cycle includes signal %q", message.Signals[i].Name)
+			}
+			state[i] = visiting
+			path = append(path, i)
+			codec.parent[i] = -1
+			if cond := message.Signals[i].Multiplex; cond != nil {
+				parent, ok := codec.signalsByName[cond.Selector]
+				if !ok {
+					return fmt.Errorf("signal %q references unknown multiplexor %q", message.Signals[i].Name, cond.Selector)
+				}
+				codec.parent[i] = parent
+			}
+		}
+		for i := len(path) - 1; i >= 0; i-- {
+			state[path[i]] = done
+			codec.order = append(codec.order, path[i])
+		}
 	}
-	condition := message.Signals[index].Multiplex
-	if condition == nil {
-		return make(map[int][]MultiplexRange), nil
-	}
-	selector, ok := codec.signalsByName[condition.Selector]
-	if !ok {
-		return nil, fmt.Errorf("signal %q references unknown multiplexor %q", message.Signals[index].Name, condition.Selector)
-	}
-	visiting[index] = true
-	constraints, err := codec.signalConstraints(message, selector, visiting)
-	delete(visiting, index)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[int][]MultiplexRange, len(constraints)+1)
-	for parent, ranges := range constraints {
-		result[parent] = ranges
-	}
-	result[selector] = condition.Ranges
-	return result, nil
+	return nil
 }
 
 func (codec *messageCodec) validateOverlaps(message *Message) error {
@@ -465,44 +474,66 @@ func (codec *messageCodec) validateOverlaps(message *Message) error {
 	// including Motorola bit ordering. Keep its absolute word offset separate
 	// so sparse transported messages do not allocate by declared payload size.
 	type signalMask struct {
+		index int
 		first uint32
 		words [2]uint64
 	}
 	bits := make([]signalMask, len(message.Signals))
 	for index, signal := range message.Signals {
+		bits[index].index = index
 		bits[index].first = signal.StartBit / 64
 		signal.StartBit %= 64
 		visitSignalBits(signal, func(bit uint32) {
 			bits[index].words[bit/64] |= uint64(1) << (bit % 64)
 		})
 	}
-	for left := range message.Signals {
-		for right := left + 1; right < len(message.Signals); right++ {
-			if !constraintsCompatible(codec.constraints[left], codec.constraints[right]) {
+	// Only masks in the same or adjacent words can intersect.
+	slices.SortFunc(bits, func(a, b signalMask) int { return cmp.Compare(a.first, b.first) })
+	var required []*MultiplexCondition
+	var excluded []bool
+	for i, a := range bits {
+		checked := false
+		for _, b := range bits[i+1:] {
+			distance := b.first - a.first
+			if distance > 1 {
+				break
+			}
+			if distance == 0 && (a.words[0]&b.words[0]|a.words[1]&b.words[1]) == 0 ||
+				distance == 1 && a.words[1]&b.words[0] == 0 {
 				continue
 			}
-			a, b := bits[left], bits[right]
-			if a.first > b.first {
-				a, b = b, a
+			if !checked {
+				if required == nil {
+					required = make([]*MultiplexCondition, len(bits))
+					excluded = make([]bool, len(bits))
+				}
+				codec.excludeBranches(message, a.index, required, excluded)
+				checked = true
 			}
-			distance := b.first - a.first
-			if distance == 0 && (a.words[0]&b.words[0]|a.words[1]&b.words[1]) != 0 ||
-				distance == 1 && a.words[1]&b.words[0] != 0 {
-				return fmt.Errorf("signals %q and %q overlap while active", message.Signals[left].Name, message.Signals[right].Name)
+			if !excluded[b.index] {
+				return fmt.Errorf("signals %q and %q overlap while active", message.Signals[a.index].Name, message.Signals[b.index].Name)
 			}
 		}
 	}
 	return nil
 }
 
-func constraintsCompatible(left, right map[int][]MultiplexRange) bool {
-	for selector, leftRanges := range left {
-		rightRanges, shared := right[selector]
-		if shared && !rangesIntersect(leftRanges, rightRanges) {
-			return false
+// Mark the selector ranges needed by one signal. An incompatible branch
+// excludes its whole subtree. Propagate that decision once per signal with
+// overlapping bits, without rebuilding a path for every pair.
+func (codec *messageCodec) excludeBranches(message *Message, index int, required []*MultiplexCondition, excluded []bool) {
+	clear(required)
+	for i := index; codec.parent[i] >= 0; i = codec.parent[i] {
+		required[codec.parent[i]] = message.Signals[i].Multiplex
+	}
+	for _, i := range codec.order {
+		parent := codec.parent[i]
+		excluded[i] = false
+		if parent >= 0 {
+			want, cond := required[parent], message.Signals[i].Multiplex
+			excluded[i] = excluded[parent] || want != nil && want != cond && !rangesIntersect(want.Ranges, cond.Ranges)
 		}
 	}
-	return true
 }
 
 func rangesIntersect(left, right []MultiplexRange) bool {
@@ -536,36 +567,22 @@ func (codec *messageCodec) convertValues(message *Message, values Values) (map[i
 
 func (codec *messageCodec) activeSignals(message *Message, raw map[int]uint64) ([]bool, error) {
 	active := make([]bool, len(message.Signals))
-	for index := range message.Signals {
-		value, err := codec.signalActive(message, index, raw, make(map[int]bool))
-		if err != nil {
-			return nil, err
+	for _, i := range codec.order {
+		parent := codec.parent[i]
+		if parent < 0 {
+			active[i] = true
+			continue
 		}
-		active[index] = value
+		if !active[parent] {
+			continue
+		}
+		value, ok := raw[parent]
+		if !ok {
+			return nil, fmt.Errorf("%w: message %q requires multiplexor %q", ErrMissingValue, message.Name, message.Signals[parent].Name)
+		}
+		active[i] = rangesContain(message.Signals[i].Multiplex.Ranges, value)
 	}
 	return active, nil
-}
-
-func (codec *messageCodec) signalActive(message *Message, index int, raw map[int]uint64, visiting map[int]bool) (bool, error) {
-	condition := message.Signals[index].Multiplex
-	if condition == nil {
-		return true, nil
-	}
-	if visiting[index] {
-		return false, fmt.Errorf("dbc: multiplexer cycle includes signal %q", message.Signals[index].Name)
-	}
-	selector := codec.signalsByName[condition.Selector]
-	visiting[index] = true
-	selectorActive, err := codec.signalActive(message, selector, raw, visiting)
-	delete(visiting, index)
-	if err != nil || !selectorActive {
-		return false, err
-	}
-	value, ok := raw[selector]
-	if !ok {
-		return false, fmt.Errorf("%w: message %q requires multiplexor %q", ErrMissingValue, message.Name, message.Signals[selector].Name)
-	}
-	return rangesContain(condition.Ranges, value), nil
 }
 
 func (codec *messageCodec) selectorValues(message *Message, payload []byte) map[int]uint64 {
@@ -579,19 +596,22 @@ func (codec *messageCodec) selectorValues(message *Message, payload []byte) map[
 }
 
 func (codec *messageCodec) signalActiveInPayload(message *Message, payload []byte, index int) (bool, error) {
-	condition := message.Signals[index].Multiplex
-	if condition == nil {
-		return true, nil
+	// Check from the root so an inactive branch needs no payload bytes.
+	var path []int
+	for i := index; codec.parent[i] >= 0; i = codec.parent[i] {
+		path = append(path, i)
 	}
-	selector := codec.signalsByName[condition.Selector]
-	active, err := codec.signalActiveInPayload(message, payload, selector)
-	if err != nil || !active {
-		return false, err
+	for i := len(path) - 1; i >= 0; i-- {
+		child := path[i]
+		selector := message.Signals[codec.parent[child]]
+		if !signalAvailable(selector, len(payload)) {
+			return false, fmt.Errorf("%w: multiplexor %q is not present in the %d-byte payload", ErrFrameMismatch, selector.Name, len(payload))
+		}
+		if !rangesContain(message.Signals[child].Multiplex.Ranges, readSignalBits(payload, selector)) {
+			return false, nil
+		}
 	}
-	if !signalAvailable(message.Signals[selector], len(payload)) {
-		return false, fmt.Errorf("%w: multiplexor %q is not present in the %d-byte payload", ErrFrameMismatch, message.Signals[selector].Name, len(payload))
-	}
-	return rangesContain(condition.Ranges, readSignalBits(payload, message.Signals[selector])), nil
+	return true, nil
 }
 
 func (message *Message) newFrame() (gocan.Frame, error) {
@@ -708,7 +728,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if boolean {
 			physical = 1
 		}
-		if err := validatePhysical(signal, physical); err != nil {
+		if err := validatePhysical(signal, physical, 0); err != nil {
 			return 0, err
 		}
 		return uint64(physical), nil
@@ -718,7 +738,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if err != nil {
 			return 0, err
 		}
-		if err := validatePhysical(signal, physical); err != nil {
+		if err := validatePhysical(signal, physical, 0); err != nil {
 			return 0, err
 		}
 		raw := (physical - signal.Offset) / signal.Factor
@@ -748,7 +768,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 			if err != nil {
 				return 0, err
 			}
-			if err := validatePhysical(signal, float64(value)); err != nil {
+			if err := validatePhysical(signal, float64(value), 0); err != nil {
 				return 0, err
 			}
 			return scalar.EncodeSigned(signal.BitLength, value)
@@ -757,7 +777,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if err != nil {
 			return 0, err
 		}
-		if err := validatePhysical(signal, float64(value)); err != nil {
+		if err := validatePhysical(signal, float64(value), 0); err != nil {
 			return 0, err
 		}
 		return scalar.EncodeUnsigned(signal.BitLength, value)
@@ -767,16 +787,11 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 	if err != nil {
 		return 0, err
 	}
-	if err := validatePhysical(signal, physical); err != nil {
+	// Allow one millionth of a raw step for floating-point error, as in cantools.
+	if err := validatePhysical(signal, physical, math.Abs(signal.Factor)*1e-6); err != nil {
 		return 0, err
 	}
-	raw, err := scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
-	if err != nil {
-		return 0, err
-	}
-	// Quantization can move a boundary value across the declared range, so the
-	// value that reaches the wire is validated again.
-	return validateIntegerRaw(signal, raw)
+	return scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
 }
 
 func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
@@ -789,18 +804,7 @@ func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
 	return scalar.DecodeLinear(signal.BitLength, signal.Signed, raw, signal.Factor, signal.Offset, choices, true)
 }
 
-func validateIntegerRaw(signal Signal, raw uint64) (uint64, error) {
-	physical := float64(raw)*signal.Factor + signal.Offset
-	if signal.Signed {
-		physical = float64(scalar.DecodeSigned(signal.BitLength, raw))*signal.Factor + signal.Offset
-	}
-	if err := validatePhysical(signal, physical); err != nil {
-		return 0, err
-	}
-	return raw, nil
-}
-
-func validatePhysical(signal Signal, value float64) error {
+func validatePhysical(signal Signal, value, tolerance float64) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return fmt.Errorf("physical value must be finite")
 	}
@@ -808,7 +812,7 @@ func validatePhysical(signal Signal, value float64) error {
 	if signal.Minimum == 0 && signal.Maximum == 0 {
 		return nil
 	}
-	if value < signal.Minimum || value > signal.Maximum {
+	if value < signal.Minimum-tolerance || value > signal.Maximum+tolerance {
 		return fmt.Errorf("physical value %v is outside [%v, %v]", value, signal.Minimum, signal.Maximum)
 	}
 	return nil

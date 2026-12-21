@@ -3,6 +3,7 @@ package cdd_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +197,30 @@ func TestInvalidRecordsAndAmbiguousDIDsRemainVisible(t *testing.T) {
 			t.Fatalf("unsupported record/rule disappeared: %s", name)
 		}
 	}
+
+	// Shared DIDs that each reference the next one twice double a record's
+	// expansion at every level without forming a cycle. Pointed at such a
+	// ladder, the record is refused rather than expanded, and stays visible.
+	const rungs = 20
+	var ladder strings.Builder
+	for i := range rungs {
+		fmt.Fprintf(&ladder, `<DID id="rung%d" n="1"><STRUCTURE><DIDDATAREF didRef="rung%d"/><DIDDATAREF didRef="rung%d"/></STRUCTURE></DID>`, i, i+1, i+1)
+	}
+	fmt.Fprintf(&ladder, `<DID id="rung%d" n="1"><STRUCTURE/></DID></DIDS>`, rungs)
+	laddered := bytes.Replace(source, []byte("</DIDS>"), []byte(ladder.String()), 1)
+	laddered = bytes.Replace(laddered, []byte(`<DIDDATAREF didRef="cycleB"/>`), []byte(`<DIDDATAREF didRef="rung0"/>`), 1)
+	database, err = parseCatalog("laddered.cdd", laddered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	did, ok := database.DIDByName("CyclicRecord")
+	if !ok {
+		t.Fatal("DID whose record expands through a shared DID ladder disappeared")
+	}
+	if response := did.Read[0].PositiveResponse; response.Record != nil || !errors.Is(response.Err, cdd.ErrUnsupported) {
+		t.Fatalf("record expanding through a shared DID ladder: resolved %t, error %v; want no record and an unsupported error", response.Record != nil, response.Err)
+	}
+
 	source = bytes.Replace(source, []byte("<QUAL>UploadBuffer</QUAL>"), []byte("<QUAL>Nameplate</QUAL>"), 1)
 	database, err = parseCatalog("duplicate-qualifier.cdd", source)
 	if err != nil {
