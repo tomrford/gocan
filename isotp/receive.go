@@ -10,11 +10,7 @@ import (
 	"github.com/tomrford/gocan"
 )
 
-// receive waits for a Single or First Frame and returns the payload it starts.
-// As ISO 15765-2 handles unexpected frames, a Consecutive Frame or Flow Control
-// that arrives first is ignored, and a Single or First Frame that interrupts a
-// segmented payload abandons it and starts the payload returned instead.
-//
+// receive restarts reassembly when a new payload interrupts the previous one.
 // Callers must hold the receiving token.
 func (link *Link) receive(ctx context.Context, firstFrameTimeout time.Duration) ([]byte, error) {
 	frame, err := link.awaitFrame(ctx, firstFrameTimeout, ErrFirstFrameTimeout, func(kind frameType) bool {
