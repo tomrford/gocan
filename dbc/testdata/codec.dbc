@@ -20,6 +20,13 @@ BO_ 291 Command: 8 ECU
 BO_ 292 FloatStatus: 4 ECU
  SG_ Ratio : 0|32@1+ (1,0) [0|1] "" ECU
 
+BO_ 295 Gauge: 3 ECU
+ SG_ Level : 0|12@1+ (0.1,0) [0|102.3] "%" ECU
+ SG_ Ratio : 16|8@1+ (0.01,0) [0|2.55] "" ECU
+
+BO_ 296 Falling: 1 ECU
+ SG_ Level : 0|8@1+ (-0.1,0) [-10.06|0] "" ECU
+
 BO_ 294 SignedStatus: 8 ECU
  SG_ Signed63 : 0|63@1- (1,0) [0|0] "" ECU
 
