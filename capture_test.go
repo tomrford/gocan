@@ -151,11 +151,23 @@ func TestCaptureLiveClock(t *testing.T) {
 		if len(writer.timestamps) != 8192 {
 			t.Fatalf("record count = %d, want 8192", len(writer.timestamps))
 		}
+		fineGaps := 0
 		for i, timestamp := range writer.timestamps {
 			if timestamp.Before(start) || timestamp.After(end) {
 				t.Fatalf("record %d timestamp %s outside ordered interval [%s, %s]", i, timestamp, start, end)
 			}
+			if gap := timestamp.Sub(start); i > 0 && gap > 0 && gap < 100*time.Microsecond {
+				fineGaps++
+			}
 			start = timestamp
+		}
+		// The Windows timer tick can be as short as 0.5 ms. A burst should
+		// contain distinct timestamps well inside that tick, even after Clear.
+		if runtime.GOOS == "windows" {
+			t.Logf("%d of %d consecutive gaps below 100 us and above zero", fineGaps, len(writer.timestamps)-1)
+			if fineGaps == 0 {
+				t.Fatal("live timestamps advanced only at timer tick resolution")
+			}
 		}
 		capture.Clear()
 	}
