@@ -174,10 +174,12 @@ func TestFailuresReleaseLink(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = ecu.Close() })
 
+		const timeout = 5 * time.Millisecond
 		link, err := isotp.New(tester, isotp.Config{
-			TransmitID:         0x7e0,
-			ReceiveID:          0x7e8,
-			FlowControlTimeout: 5 * time.Millisecond,
+			TransmitID:              0x7e0,
+			ReceiveID:               0x7e8,
+			FlowControlTimeout:      timeout,
+			ConsecutiveFrameTimeout: timeout,
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -188,28 +190,69 @@ func TestFailuresReleaseLink(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		peer := rawPeer{
+			bus:        ecu,
+			capture:    capture,
+			receiveKey: gocan.FrameKey{Bus: ecu.ID(), ID: 0x7e0, Direction: gocan.DirectionReceive},
+			transmitID: 0x7e8,
+			dataLength: 8,
+		}
+		// synctest advances time only while both endpoints are blocked.
+		// Stray traffic halfway through a wait must leave its deadline intact.
+		sendAfter := func(delay time.Duration, data ...byte) {
+			time.AfterFunc(delay, func() {
+				if err := peer.sendFrame(ctx, data, false); err != nil {
+					t.Errorf("ECU send %x: %v", data, err)
+				}
+			})
+		}
+		checkTimeout := func(start time.Time, err, want error) {
+			t.Helper()
+			if elapsed := time.Since(start); !errors.Is(err, want) || elapsed != timeout {
+				t.Fatalf("got %v after %v, want %v after %v", err, elapsed, want, timeout)
+			}
+		}
+		start := time.Now()
+		sendAfter(timeout/2, 0x21, 1)
+		err = link.Send(ctx, patternedPayload(9, 1))
+		checkTimeout(start, err, isotp.ErrFlowControlTimeout)
+
+		// A valid Flow Control WAIT does restart the timer. CTS arrives
+		// after the original deadline but within the renewed interval.
+		sendAfter(timeout/2, 0x31, 0, 0)
+		sendAfter(timeout+timeout/4, 0x30, 0, 0)
+		if err := link.Send(ctx, patternedPayload(9, 1)); err != nil {
+			t.Fatalf("Send after Flow Control WAIT: %v", err)
+		}
+
 		waiting, err := link.Begin(ctx, []byte{0x3e, 0})
 		if err != nil {
 			t.Fatalf("Begin before response timeouts: %v", err)
 		}
 		t.Cleanup(func() { _ = waiting.Close() })
-		if _, err := waiting.Next(ctx, 5*time.Millisecond); !errors.Is(err, isotp.ErrFirstFrameTimeout) {
+		if _, err := waiting.Next(ctx, timeout); !errors.Is(err, isotp.ErrFirstFrameTimeout) {
 			t.Fatalf("Next without a response = %v, want ErrFirstFrameTimeout", err)
 		}
+		start = time.Now()
+		sendAfter(timeout/2, 0x21, 1)
+		_, err = waiting.Next(ctx, timeout)
+		checkTimeout(start, err, isotp.ErrFirstFrameTimeout)
+
+		if err := peer.sendFrame(ctx, []byte{0x10, 8, 1, 2, 3, 4, 5, 6}, true); err != nil {
+			t.Fatalf("ECU First Frame: %v", err)
+		}
+		start = time.Now()
+		sendAfter(timeout/2, 0x30, 0, 0)
+		_, err = waiting.Next(ctx, 0)
+		checkTimeout(start, err, isotp.ErrConsecutiveFrameTimeout)
+
 		deadlineContext, cancelDeadline := context.WithTimeout(ctx, time.Millisecond)
 		defer cancelDeadline()
 		if _, err := waiting.Next(deadlineContext, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Next past caller deadline = %v, want context.DeadlineExceeded", err)
 		}
 		waiting.Close()
-		peer := rawPeer{
-			bus:        ecu,
-			capture:    capture,
-			cursor:     capture.End(),
-			receiveKey: gocan.FrameKey{Bus: ecu.ID(), ID: 0x7e0, Direction: gocan.DirectionReceive},
-			transmitID: 0x7e8,
-			dataLength: 8,
-		}
+		peer.cursor = capture.End()
 		peerErrors := make(chan error, 1)
 		go func() {
 			_, err := peer.receivePayload(ctx, 0, 0, 0, false)

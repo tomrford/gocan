@@ -119,6 +119,10 @@ type Node struct {
 
 // Message is one resolved BO_ definition.
 // Treat it and its nested fields as read-only, as described by Database.
+//
+// Transmitters lists the nodes that send the message, the BO_ transmitter
+// first, and is empty when no node does. DBC writes that as Vector__XXX, which
+// Parse reads as no node, as it does in BO_TX_BU_ and signal receivers.
 type Message struct {
 	ID           uint32
 	Extended     bool
@@ -185,7 +189,9 @@ func (order ByteOrder) String() string {
 	}
 }
 
-// Signal is one resolved SG_ definition.
+// Signal is one resolved SG_ definition. Receivers is empty when no node
+// receives the signal; DBC writes that as Vector__XXX, which Parse reads as no
+// node.
 type Signal struct {
 	Name          string
 	StartBit      uint32

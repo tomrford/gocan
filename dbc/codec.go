@@ -159,9 +159,10 @@ func (message *Message) SignalByName(name string) (*Signal, bool) {
 }
 
 // Encode constructs a complete raw frame from the values of every signal
-// active on the selected multiplexing path. A scaled physical value is
-// quantized to the nearest raw value, so Decode can differ from the encoded
-// input by up to half a scale step. The message must fit one CAN frame; use
+// active on the selected multiplexing path. For scaled integers, limits apply
+// to the input before rounding to the nearest raw value. Decode can differ
+// by up to half a step, even across a limit.
+// The message must fit one CAN frame; use
 // EncodePayload for transported messages. Signals wider than 64 bits are not
 // supported by the codec.
 func (message *Message) Encode(values Values) (gocan.Frame, error) {
@@ -708,7 +709,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if boolean {
 			physical = 1
 		}
-		if err := validatePhysical(signal, physical); err != nil {
+		if err := validatePhysical(signal, physical, 0); err != nil {
 			return 0, err
 		}
 		return uint64(physical), nil
@@ -718,7 +719,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if err != nil {
 			return 0, err
 		}
-		if err := validatePhysical(signal, physical); err != nil {
+		if err := validatePhysical(signal, physical, 0); err != nil {
 			return 0, err
 		}
 		raw := (physical - signal.Offset) / signal.Factor
@@ -748,7 +749,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 			if err != nil {
 				return 0, err
 			}
-			if err := validatePhysical(signal, float64(value)); err != nil {
+			if err := validatePhysical(signal, float64(value), 0); err != nil {
 				return 0, err
 			}
 			return scalar.EncodeSigned(signal.BitLength, value)
@@ -757,7 +758,7 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 		if err != nil {
 			return 0, err
 		}
-		if err := validatePhysical(signal, float64(value)); err != nil {
+		if err := validatePhysical(signal, float64(value), 0); err != nil {
 			return 0, err
 		}
 		return scalar.EncodeUnsigned(signal.BitLength, value)
@@ -767,16 +768,11 @@ func encodeSignalValue(signal Signal, choices []scalar.Choice, value any) (uint6
 	if err != nil {
 		return 0, err
 	}
-	if err := validatePhysical(signal, physical); err != nil {
+	// Allow one millionth of a raw step for floating-point error, as in cantools.
+	if err := validatePhysical(signal, physical, math.Abs(signal.Factor)*1e-6); err != nil {
 		return 0, err
 	}
-	raw, err := scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
-	if err != nil {
-		return 0, err
-	}
-	// Quantization can move a boundary value across the declared range, so the
-	// value that reaches the wire is validated again.
-	return validateIntegerRaw(signal, raw)
+	return scalar.LinearRaw(signal.BitLength, signal.Signed, physical, signal.Factor, signal.Offset)
 }
 
 func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
@@ -789,18 +785,7 @@ func decodeSignalValue(signal Signal, choices []scalar.Choice, raw uint64) any {
 	return scalar.DecodeLinear(signal.BitLength, signal.Signed, raw, signal.Factor, signal.Offset, choices, true)
 }
 
-func validateIntegerRaw(signal Signal, raw uint64) (uint64, error) {
-	physical := float64(raw)*signal.Factor + signal.Offset
-	if signal.Signed {
-		physical = float64(scalar.DecodeSigned(signal.BitLength, raw))*signal.Factor + signal.Offset
-	}
-	if err := validatePhysical(signal, physical); err != nil {
-		return 0, err
-	}
-	return raw, nil
-}
-
-func validatePhysical(signal Signal, value float64) error {
+func validatePhysical(signal Signal, value, tolerance float64) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return fmt.Errorf("physical value must be finite")
 	}
@@ -808,7 +793,7 @@ func validatePhysical(signal Signal, value float64) error {
 	if signal.Minimum == 0 && signal.Maximum == 0 {
 		return nil
 	}
-	if value < signal.Minimum || value > signal.Maximum {
+	if value < signal.Minimum-tolerance || value > signal.Maximum+tolerance {
 		return fmt.Errorf("physical value %v is outside [%v, %v]", value, signal.Minimum, signal.Maximum)
 	}
 	return nil

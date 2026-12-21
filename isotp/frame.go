@@ -179,6 +179,15 @@ func (transmitter *transmitter) makeFrame(data []byte, fullLength bool) (gocan.F
 	return gocan.NewFrame(transmitter.transmitID, data, transmitter.frameFlags)
 }
 
+// announcedType returns the frame type a frame's first byte announces, whether
+// or not the rest of the frame is well formed.
+func announcedType(frame gocan.Frame) (frameType, bool) {
+	if frame.DataLength() == 0 {
+		return 0, false
+	}
+	return frameType(frame.Data[0] >> 4), true
+}
+
 func parseFrame(frame gocan.Frame) (pdu, error) {
 	dataLength := frame.DataLength()
 	if dataLength == 0 {
