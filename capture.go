@@ -33,8 +33,8 @@ const (
 //
 // Records remain until Clear or Prune; callers own the retention policy.
 type Capture struct {
-	mu     sync.RWMutex
-	origin time.Time
+	mu    sync.RWMutex
+	clock captureClock
 
 	generation uint64
 	chunks     []*captureChunk
@@ -65,7 +65,7 @@ func NewCapture() *Capture {
 		initialCaptureChunkPayloadCapacity,
 	)
 	return &Capture{
-		origin:     time.Now(),
+		clock:      newCaptureClock(),
 		generation: captureEpochs.Add(1),
 		chunks:     []*captureChunk{active},
 		active:     active,
@@ -491,7 +491,7 @@ func (capture *Capture) Append(event FrameEvent) error {
 // Mixing these methods with supplied timestamps in Append or AppendEvent does
 // not guarantee timestamp order.
 func (capture *Capture) RecordFrame(event FrameEvent) error {
-	event.Timestamp = capture.origin
+	event.Timestamp = capture.clock.origin
 	return capture.appendFrame(event, true)
 }
 
@@ -518,7 +518,7 @@ func (capture *Capture) appendFrame(event FrameEvent, live bool) error {
 	defer capture.mu.Unlock()
 
 	if live {
-		timestamp = capture.origin.UnixNano() + time.Since(capture.origin).Nanoseconds()
+		timestamp = capture.clock.timestamp()
 		event.Timestamp = time.Unix(0, timestamp).UTC()
 	}
 	capture.rotate(payloadLength)
@@ -577,7 +577,7 @@ func (capture *Capture) AppendEvent(event Event) error {
 // RecordEvent records a live non-frame event, replacing event.Timestamp with
 // the same capture clock as RecordFrame.
 func (capture *Capture) RecordEvent(event Event) error {
-	event.Timestamp = capture.origin
+	event.Timestamp = capture.clock.origin
 	return capture.appendEvent(event, true)
 }
 
@@ -600,7 +600,7 @@ func (capture *Capture) appendEvent(event Event, live bool) error {
 	defer capture.mu.Unlock()
 
 	if live {
-		timestamp = capture.origin.UnixNano() + time.Since(capture.origin).Nanoseconds()
+		timestamp = capture.clock.timestamp()
 		event.Timestamp = time.Unix(0, timestamp).UTC()
 	}
 	capture.rotate(0)

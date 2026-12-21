@@ -107,7 +107,7 @@ func (writer *captureWriterProbe) next() error {
 }
 
 func TestCaptureLiveClock(t *testing.T) {
-	start := time.Now()
+	start := captureWallTime()
 	capture := NewCapture()
 	if err := capture.RecordFrame(FrameEvent{Bus: 1, Direction: DirectionReceive, Frame: Frame{ID: MaxExtendedID + 1}}); err == nil {
 		t.Fatal("accepted invalid live frame")
@@ -143,7 +143,7 @@ func TestCaptureLiveClock(t *testing.T) {
 			})
 		}
 		writers.Wait()
-		end := time.Now()
+		end := captureWallTime()
 		writer := &captureWriterProbe{}
 		if _, err := capture.WriteRecords(Range{}, writer); err != nil {
 			t.Fatal(err)
@@ -151,11 +151,23 @@ func TestCaptureLiveClock(t *testing.T) {
 		if len(writer.timestamps) != 8192 {
 			t.Fatalf("record count = %d, want 8192", len(writer.timestamps))
 		}
+		fineGaps := 0
 		for i, timestamp := range writer.timestamps {
 			if timestamp.Before(start) || timestamp.After(end) {
 				t.Fatalf("record %d timestamp %s outside ordered interval [%s, %s]", i, timestamp, start, end)
 			}
+			if gap := timestamp.Sub(start); i > 0 && gap > 0 && gap < 100*time.Microsecond {
+				fineGaps++
+			}
 			start = timestamp
+		}
+		// The Windows timer tick can be as short as 0.5 ms. A burst should
+		// contain distinct timestamps well inside that tick, even after Clear.
+		if runtime.GOOS == "windows" {
+			t.Logf("%d of %d consecutive gaps below 100 us and above zero", fineGaps, len(writer.timestamps)-1)
+			if fineGaps == 0 {
+				t.Fatal("live timestamps advanced only at timer tick resolution")
+			}
 		}
 		capture.Clear()
 	}
@@ -164,7 +176,7 @@ func TestCaptureLiveClock(t *testing.T) {
 func newTestCapture(recordCapacity, payloadCapacity int) *Capture {
 	active := newCaptureChunk(recordCapacity, payloadCapacity)
 	return &Capture{
-		origin:       time.Now(),
+		clock:        newCaptureClock(),
 		generation:   captureEpochs.Add(1),
 		chunks:       []*captureChunk{active},
 		active:       active,
