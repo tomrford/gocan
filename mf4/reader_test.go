@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -159,6 +160,30 @@ func TestWriterReaderRoundTrip(t *testing.T) {
 			wantEvents := []gocan.Event{ev1, ev2, ev3, ev4}
 			if !slices.Equal(gotEvents, wantEvents) {
 				t.Fatalf("events mismatch:\n got: %+v\nwant: %+v", gotEvents, wantEvents)
+			}
+
+			// A marker of a kind the writer never makes, such as a user note
+			// on the same bus, is not a bus event.
+			data, err := os.ReadFile(f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := []byte("CAN300 (Chassis) error observation")
+			note := make([]byte, len(marker))
+			copy(note, "CAN300 ignition key on")
+			if bytes.Count(data, marker) != 1 {
+				t.Fatalf("file holds %d %q markers, want 1", bytes.Count(data, marker), marker)
+			}
+			data = bytes.Replace(data, marker, note, 1)
+			noted, meta, err := mf4.Load(bytes.NewReader(data), int64(len(data)), mf4.ReadOptions{})
+			if err != nil {
+				t.Fatalf("mf4.Load with a foreign marker: %v", err)
+			}
+			eSeq, _, _ = noted.Events(gocan.Range{})
+			gotEvents = slices.Collect(eSeq)
+			wantEvents = []gocan.Event{ev1, ev3, ev4}
+			if !slices.Equal(gotEvents, wantEvents) || len(meta.Diagnostics) != 0 {
+				t.Fatalf("events with a foreign marker = %+v (diagnostics %+v), want %+v", gotEvents, meta.Diagnostics, wantEvents)
 			}
 		})
 	}

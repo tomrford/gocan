@@ -325,6 +325,27 @@ func TestMultiplexedPatchAndJ1939(t *testing.T) {
 	}
 }
 
+func TestFrameAttributesWithoutDefinitions(t *testing.T) {
+	const source = `BO_ 512 Example: 2 ECU
+ SG_ Counter : 0|8@1+ (1,0) [0|255] "" ECU
+BA_ "VFrameFormat" BO_ 512 14;
+BA_ "CANFD_BRS" BO_ 512 1;
+`
+	db, err := Parse("short-fd.dbc", strings.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := &db.Messages[0]
+	frame, err := message.Encode(Values{"Counter": uint64(42)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Flags != gocan.FrameFD|gocan.FrameBitRateSwitch || frame.DLC != 2 {
+		t.Fatalf("encoded flags %v and DLC %d, want FD with BRS and DLC 2", frame.Flags, frame.DLC)
+	}
+	assertDecoded(t, message, frame, "Counter", uint64(42))
+}
+
 func TestClassicIgnoresCANFDBRSDefault(t *testing.T) {
 	source := "BU_: ECU\n" +
 		"BO_ 256 Classic: 8 ECU\n" +
