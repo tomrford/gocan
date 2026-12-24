@@ -815,10 +815,13 @@ func (peer *rawPeer) receivePayload(ctx context.Context, blockSize, separationTi
 		if data[0]>>4 != 2 || data[0]&0x0f != sequence {
 			return nil, fmt.Errorf("peer received invalid Consecutive Frame %#x", data[0])
 		}
-		if minimumGap > 0 && !previousFrameTime.IsZero() && frame.Timestamp.Sub(previousFrameTime) < minimumGap {
-			return nil, fmt.Errorf("peer received Consecutive Frames %s apart, want at least %s", frame.Timestamp.Sub(previousFrameTime), minimumGap)
+		// STmin advances on synctest's clock. Windows capture timestamps
+		// use a hardware counter that runs independently of virtual time.
+		arrival := time.Now()
+		if minimumGap > 0 && !previousFrameTime.IsZero() && arrival.Sub(previousFrameTime) < minimumGap {
+			return nil, fmt.Errorf("peer received Consecutive Frames %s apart, want at least %s", arrival.Sub(previousFrameTime), minimumGap)
 		}
-		previousFrameTime = frame.Timestamp
+		previousFrameTime = arrival
 		remaining := total - len(payload)
 		part := data[1:]
 		if len(part) > remaining {
