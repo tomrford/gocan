@@ -417,19 +417,33 @@ func TestFrameAttributesWithoutDefinitions(t *testing.T) {
 BA_ "VFrameFormat" BO_ 512 14;
 BA_ "CANFD_BRS" BO_ 512 1;
 `
-	db, err := Parse("short-fd.dbc", strings.NewReader(source))
-	if err != nil {
-		t.Fatal(err)
+	for _, format := range []string{"14", "014", `"StandardCAN_FD"`} {
+		input := strings.Replace(source, "512 14;", "512 "+format+";", 1)
+		db, err := Parse("short-fd.dbc", strings.NewReader(input))
+		if err != nil {
+			t.Errorf("%q: %v", format, err)
+			continue
+		}
+		message := &db.Messages[0]
+		frame, err := message.Encode(Values{"Counter": uint64(42)})
+		if err != nil {
+			t.Errorf("%q: %v", format, err)
+			continue
+		}
+		if frame.Flags != gocan.FrameFD|gocan.FrameBitRateSwitch || frame.DLC != 2 {
+			t.Fatalf("encoded flags %v and DLC %d, want FD with BRS and DLC 2", frame.Flags, frame.DLC)
+		}
+		assertDecoded(t, message, frame, "Counter", uint64(42))
 	}
-	message := &db.Messages[0]
-	frame, err := message.Encode(Values{"Counter": uint64(42)})
-	if err != nil {
-		t.Fatal(err)
+	for _, input := range []string{
+		strings.Replace(source, "512 14;", `512 "Bogus";`, 1),
+		strings.Replace(source, "512 14;", "512 14.0;", 1),
+		strings.Replace(source, "512 1;", "512 1.0;", 1),
+	} {
+		if _, err := Parse("invalid.dbc", strings.NewReader(input)); err == nil {
+			t.Errorf("accepted invalid frame attributes in %s", input)
+		}
 	}
-	if frame.Flags != gocan.FrameFD|gocan.FrameBitRateSwitch || frame.DLC != 2 {
-		t.Fatalf("encoded flags %v and DLC %d, want FD with BRS and DLC 2", frame.Flags, frame.DLC)
-	}
-	assertDecoded(t, message, frame, "Counter", uint64(42))
 }
 
 func TestClassicIgnoresCANFDBRSDefault(t *testing.T) {
