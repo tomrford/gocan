@@ -262,15 +262,25 @@ BO_ 4 Between: 1 ECU
  SG_ Level : 0|8@1+ (4,4503599627370496) [4503599627370496|4503599627370499] "" ECU
 BO_ 5 Inward: 1 ECU
  SG_ Level : 0|8@1+ (4.5,4503599627370496) [4503599627370496|4503599627370499] "" ECU
+BO_ 6 Shifted: 6 ECU
+ SG_ Level : 0|48@1+ (0.01,2200000000000) [2200000000000|4200000000000.03] "" ECU
 `
 	db, err := Parse("wide.dbc", strings.NewReader(source))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, limit := range []float64{2814749767106.55, -2814749767106.55} {
-		m := &db.Messages[i]
+	for _, test := range []struct {
+		index int
+		limit float64
+		raw   []byte
+	}{
+		{0, 2814749767106.55, bytes.Repeat([]byte{0xff}, 6)},
+		{1, -2814749767106.55, bytes.Repeat([]byte{0xff}, 6)},
+		{5, 4200000000000.03, []byte{0x03, 0x80, 0xf4, 0x20, 0xe6, 0xb5}},
+	} {
+		m, limit := &db.Messages[test.index], test.limit
 		full, err := m.Encode(Values{"Level": limit})
-		if err != nil || !bytes.Equal(full.Data[:6], bytes.Repeat([]byte{0xff}, 6)) {
+		if err != nil || !bytes.Equal(full.Data[:6], test.raw) {
 			t.Fatalf("encode %v: %v, %v", limit, full, err)
 		}
 		decoded, err := m.Decode(full, "Level")
@@ -290,7 +300,7 @@ BO_ 5 Inward: 1 ECU
 	if _, err := db.Messages[2].Encode(Values{"Level": 4503599627370498.0}); !errors.Is(err, ErrInvalidValue) {
 		t.Fatal("accepted the next raw step")
 	}
-	for _, m := range db.Messages[3:] {
+	for _, m := range db.Messages[3:5] {
 		if frame, err := m.Encode(Values{"Level": 4503599627370499.0}); err != nil || frame.Data[0] != 1 {
 			t.Errorf("%s: encode maximum: %v, %v", m.Name, frame, err)
 		}
