@@ -64,6 +64,7 @@ type Task struct {
 	maxMisses    uint
 	misses       uint
 	missed       atomic.Uint64
+	skipped      atomic.Uint64
 	frame        gocan.Frame
 	generate     func() (gocan.Frame, error)
 
@@ -209,6 +210,13 @@ func (task *Task) Missed() uint64 {
 	return task.missed.Load()
 }
 
+// Skipped counts scheduled occurrences passed over when advancing to the
+// next deadline. They never call the generator or attempt a send and do
+// not count towards MaxConsecutiveMisses.
+func (task *Task) Skipped() uint64 {
+	return task.skipped.Load()
+}
+
 func (task *Task) run(anchor time.Time) {
 	var runErr error
 	defer func() { task.finish(runErr) }()
@@ -217,7 +225,16 @@ func (task *Task) run(anchor time.Time) {
 		return
 	}
 
-	timer := time.NewTimer(time.Until(nextDeadline(anchor, task.period, time.Now())))
+	due := anchor
+	nextWait := func() time.Duration {
+		next := nextDeadline(anchor, task.period, time.Now())
+		if gap := next.Sub(due); gap > task.period {
+			task.skipped.Add(uint64(gap/task.period - 1))
+		}
+		due = next
+		return time.Until(next)
+	}
+	timer := time.NewTimer(nextWait())
 	defer timer.Stop()
 
 	for {
@@ -236,8 +253,7 @@ func (task *Task) run(anchor time.Time) {
 				return
 			}
 
-			next := nextDeadline(anchor, task.period, time.Now())
-			timer.Reset(time.Until(next))
+			timer.Reset(nextWait())
 		}
 	}
 }

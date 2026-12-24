@@ -52,6 +52,9 @@ func TestGeneratedSchedule(t *testing.T) {
 		if !slices.Equal(sent, want) || calls != 3 {
 			t.Fatalf("sent = %v, calls = %d; want %v, 3", sent, calls, want)
 		}
+		if task.Skipped() != 6 || task.Missed() != 0 {
+			t.Fatalf("skipped %d, missed %d; want 6, 0", task.Skipped(), task.Missed())
+		}
 	})
 }
 
@@ -260,8 +263,13 @@ func TestRetryScheduleAndStop(t *testing.T) {
 			}
 			<-task.Done()
 			want := []time.Duration{0, 10, 20, 30, 40, 50}
+			var skipped uint64
 			if retry > 0 {
 				want = []time.Duration{0, 20, 30, 50, 60, 80}
+				skipped = 3
+			}
+			if got := task.Skipped(); got != skipped {
+				t.Fatalf("retry %v: skipped %d, want %d", retry, got, skipped)
 			}
 			for i := range want {
 				want[i] *= time.Millisecond
