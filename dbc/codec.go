@@ -813,6 +813,23 @@ func validatePhysical(signal Signal, value, tolerance float64) error {
 		return nil
 	}
 	if value < signal.Minimum-tolerance || value > signal.Maximum+tolerance {
+		// For wide scaled integers, the tolerance can vanish at the limit.
+		// Accept its adjacent float only if the limit encodes to the same
+		// raw step and that step decodes to exactly the supplied value.
+		limit := min(max(value, signal.Minimum), signal.Maximum)
+		if tolerance > 0 && math.Nextafter(limit, value) == value {
+			raw := math.Round((limit - signal.Offset) / signal.Factor)
+			// TwoSum keeps the low bits of value - offset, so a large
+			// offset cannot hide the direction of rounding.
+			high := value - signal.Offset
+			part := high - value
+			low := (value - (high - part)) - (signal.Offset + part)
+			residual := math.FMA(raw, signal.Factor, -high) - low
+			if raw*signal.Factor+signal.Offset == value && residual*(value-limit) < 0 &&
+				math.Round((value-signal.Offset)/signal.Factor) == raw {
+				return nil
+			}
+		}
 		return fmt.Errorf("physical value %v is outside [%v, %v]", value, signal.Minimum, signal.Maximum)
 	}
 	return nil
