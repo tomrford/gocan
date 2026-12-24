@@ -819,7 +819,10 @@ func validatePhysical(signal Signal, value, tolerance float64) error {
 		limit := min(max(value, signal.Minimum), signal.Maximum)
 		if tolerance > 0 && math.Nextafter(limit, value) == value {
 			raw := math.Round((limit - signal.Offset) / signal.Factor)
-			if raw*signal.Factor+signal.Offset == value && math.Round((value-signal.Offset)/signal.Factor) == raw {
+			// Only rounding away from the interval can explain the overshoot.
+			residual := math.FMA(raw, signal.Factor, -value) + signal.Offset
+			if raw*signal.Factor+signal.Offset == value && residual*(value-limit) < 0 &&
+				math.Round((value-signal.Offset)/signal.Factor) == raw {
 				return nil
 			}
 		}

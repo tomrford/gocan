@@ -258,6 +258,10 @@ BO_ 2 Falling: 6 ECU
  SG_ Level : 0|48@1+ (-0.01,0) [-2814749767106.55|0] "" ECU
 BO_ 3 Exact: 1 ECU
  SG_ Level : 0|8@1+ (1,4503599627370496) [4503599627370496|4503599627370497] "" ECU
+BO_ 4 Between: 1 ECU
+ SG_ Level : 0|8@1+ (4,4503599627370496) [4503599627370496|4503599627370499] "" ECU
+BO_ 5 Inward: 1 ECU
+ SG_ Level : 0|8@1+ (4.5,4503599627370496) [4503599627370496|4503599627370499] "" ECU
 `
 	db, err := Parse("wide.dbc", strings.NewReader(source))
 	if err != nil {
@@ -285,6 +289,14 @@ BO_ 3 Exact: 1 ECU
 	// Here one adjacent float is a whole extra raw step.
 	if _, err := db.Messages[2].Encode(Values{"Level": 4503599627370498.0}); !errors.Is(err, ErrInvalidValue) {
 		t.Fatal("accepted the next raw step")
+	}
+	for _, m := range db.Messages[3:] {
+		if frame, err := m.Encode(Values{"Level": 4503599627370499.0}); err != nil || frame.Data[0] != 1 {
+			t.Errorf("%s: encode maximum: %v, %v", m.Name, frame, err)
+		}
+		if _, err := m.Encode(Values{"Level": 4503599627370500.0}); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("%s: accepted a value above the between-step maximum", m.Name)
+		}
 	}
 }
 
